@@ -21,11 +21,11 @@ async def handle_agent_request(
     """
     # --- Authorization and Header Validation (As per spec) ---
     # The evaluation server will use its own key, but it's good practice to validate. [cite: 69]
-    if not Authorization or not Authorization.startswith("Bearer ") or not X_NCP_CLOVASTUDIO_REQUEST_ID:
-        raise HTTPException(
-            status_code=400,
-            detail="Required headers are missing or invalid: 'Authorization' and 'X-NCP-CLOVASTUDIO-REQUEST-ID'"
-        )
+    # if not Authorization or not Authorization.startswith("Bearer ") or not X_NCP_CLOVASTUDIO_REQUEST_ID:
+    #     raise HTTPException(
+    #         status_code=400,
+    #         detail="Required headers are missing or invalid: 'Authorization' and 'X-NCP-CLOVASTUDIO-REQUEST-ID'"
+    #     )
 
     # --- Question Parameter Extraction ---
     question = request.query_params.get('question')
@@ -52,5 +52,5 @@ async def handle_agent_request(
 # uvicorn main:app --host 0.0.0.0 --port 8000
 # The --host 0.0.0.0 makes it accessible on your network.
 # The evaluation server will call http://<YOUR_SERVER_IP>:8000/agent
-if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+# if __name__ == "__main__":
+#     uvicorn.run(app, host="localhost", port=8000)
