@@ -1,0 +1,7 @@
+# 카프로 2025-05-26 종가
+import yfinance as yf
+
+ ticker = "005930.KS"
+ date = "2025-05-27"
+ data = yf.download(ticker, start="2025-05-26", end=date)
+ print(data["Close"].iloc[-1])
