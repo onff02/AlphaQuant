@@ -4,7 +4,9 @@ import uvicorn
 from fastapi import FastAPI, Header, HTTPException, Request
 from typing import Optional
 
-from agent_logic import process_question
+from llm_client import generate_code
+from code_exe import execute_code
+import time
 
 # Create the FastAPI application
 app = FastAPI()
@@ -36,14 +38,27 @@ async def handle_agent_request(
     
     # --- Process the question using the agent logic ---
     # This call is where your agent's "brain" does its work.
-    answer_text = process_question(question)
+    generated_code = generate_code(question)
+    print(f"Generated Code: {generated_code}")
+
+    generated_code = generated_code.replace("```python", "").replace("```", "")
+    generated_code = generated_code.strip()  # Clean up any leading/trailing whitespace
+    generated_code = generated_code.replace("    ", "")  # Remove any indentation spaces
+    print(f"Cleaned Code: {generated_code}")
+
+    time.sleep(20)
+
+    execution_result = execute_code(generated_code)
+    print(f"Execution Result: {execution_result}")
+
     
-    print(f"Generated Answer: {answer_text}")
+    
+    # print(f"Generated Answer: {answer_text}")
 
     # --- Format the Response (As per spec) ---
     # The response must be a JSON object with an 'answer' key. [cite: 74]
     response_data = {
-        "answer": answer_text
+        "answer": execution_result
     }
     
     return response_data
