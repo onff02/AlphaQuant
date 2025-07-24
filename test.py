@@ -451,6 +451,11 @@ def generate_final_answer_with_llm(user_query: str, tool_result: any, intent_dat
     ```
 
     이제 "thought"와 "final_answer"를 포함한 JSON을 생성해주세요.
+
+    예제:
+    ```json
+    {{ "thought": "사용자의 질문은 삼성전자의 어제 종가를 묻고 있으며, 시스템은 해당 종목의 종가를 찾았습니다.", "final_answer": "삼성전자의 어제 종가는 75,000원이었습니다." }}
+    ```
     """
 
     messages = [
@@ -460,17 +465,27 @@ def generate_final_answer_with_llm(user_query: str, tool_result: any, intent_dat
 
     try:
         llm_response = call_hyperclova(messages)
-        print(f"LLM Response: {llm_response}")
-        json_match = re.search(r'\{.*\}', llm_response, re.DOTALL)
-        if not json_match:
-            raise ValueError("LLM response for final answer is not a valid JSON object.")
-            
-        response_data = json.loads(json_match.group())
-        print(f"LLM Thought: {response_data.get('thought')}")
-        return response_data.get("final_answer", "답변을 생성하는 중 오류가 발생했습니다.")
+        # --- 오류 수정: JSON 파싱 실패 시 폴백 로직 추가 ---
+        try:
+            json_match = re.search(r'\{.*\}', llm_response, re.DOTALL)
+            if not json_match:
+                print("LLM did not return a JSON object. Using the full response as the answer.")
+                return llm_response
 
-    except (HTTPException, json.JSONDecodeError, ValueError) as e:
-        print(f"Error generating final answer: {e}")
+            response_data = json.loads(json_match.group())
+            print(f"LLM Thought: {response_data.get('thought')}")
+            final_answer = response_data.get("final_answer")
+
+            if not final_answer:
+                 print("JSON is valid but 'final_answer' key is missing. Using the full response.")
+                 return llm_response
+            
+            return final_answer
+        except (json.JSONDecodeError, ValueError) as e:
+            print(f"Could not parse LLM response as JSON ({e}). Treating the entire response as the final answer.")
+            return llm_response
+
+    except HTTPException:
         return "답변을 생성하는 데 실패했습니다. 잠시 후 다시 시도해주세요."
 
 
