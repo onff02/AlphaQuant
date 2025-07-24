@@ -158,7 +158,7 @@ def call_hyperclova(messages: list[dict]) -> str:
 
 def generate_analysis_code_with_llm(user_query: str) -> str:
     """사용자 질문을 기반으로 Pandas 분석 코드를 생성합니다."""
-    # --- 프롬프트 수정: 데이터 구조 명확화 ---
+    # --- 프롬프트 수정: 안정성 강화를 위한 모범 사례 추가 ---
     system_prompt = f"""
     당신은 사용자의 한국어 금융 질문을 Pandas 코드로 변환하는 Python 데이터 분석 전문가입니다.
     당신의 임무는 질문을 해결하는 실행 가능한 Python 코드 스니펫을 생성하는 것입니다.
@@ -177,52 +177,47 @@ def generate_analysis_code_with_llm(user_query: str) -> str:
     -   `Volume_change_pct`: 전일 대비 거래량 변화율 (%)
     -   `Price_change_pct`: 전일 대비 종가 등락률 (%)
 
+    ## 중요! 코드 작성 모범 사례
+    -   **날짜로 행 선택**: `df.loc[target_date]`는 중복된 날짜가 있을 경우 여러 행을 반환하여 오류를 일으킬 수 있습니다. 항상 `rows = df[df.index == target_date]`와 같이 boolean 마스크를 사용하고, `if not rows.empty:`로 행이 존재하는지 확인한 뒤 `row = rows.iloc[0]`로 첫 번째 행을 선택하여 사용하세요. 이렇게 하면 항상 단일 행(Series)을 안전하게 다룰 수 있습니다.
+    -   **결측치(NaN) 처리**: 기술적 지표는 데이터 초기에 계산되지 않을 수 있습니다. `pd.isna()`를 사용하여 값이 유효한지 확인 후 비교하세요. (예: `if not pd.isna(row['RSI']) and row['RSI'] > 70:`)
+
     ## 규칙
-    1.  필요한 모든 라이브러리(pandas as pd)를 import 하세요.
+    1.  `import pandas as pd`를 포함한 모든 필수 라이브러리를 import 하세요.
     2.  결과는 반드시 `result` 변수에 저장해야 합니다.
     3.  결과는 리스트(종목 목록 등) 또는 단일 값(가격 등)이어야 합니다.
     4.  코드는 `pd.to_datetime`을 사용하여 날짜를 처리해야 합니다.
     5.  질문에 '오늘'이나 '어제'가 있으면 `{datetime.date.today()}` 와 `{datetime.date.today() - datetime.timedelta(days=1)}`를 사용하세요.
 
     ## 예시
-    -   질문: "산돌의 2025-03-06 고가는?"
+    -   질문: "2025-03-05에 볼린저 밴드 하단에 터치한 종목을 알려줘"
         ```python
         import pandas as pd
-        ticker = COMPANY_NAME_TO_TICKER.get('산돌')
-        df = get_stock_data(ticker)
-        target_date = pd.to_datetime('2025-03-06')
-        if target_date in df.index:
-            result = df.loc[target_date, 'High']
-        else:
-            result = "해당 날짜의 데이터가 없습니다."
+        target_date = pd.to_datetime('2025-03-05')
+        touched_stocks = []
+        for ticker in list(TICKER_INFO.keys())[:400]:
+            df = get_stock_data(ticker)
+            rows = df[df.index == target_date]
+            if not rows.empty:
+                row = rows.iloc[0]
+                if not pd.isna(row['Close']) and not pd.isna(row['BB_lower']) and row['Close'] <= row['BB_lower']:
+                    touched_stocks.append(ticker)
+        result = touched_stocks
         ```
     -   질문: "2024-08-30에 등락률이 +5% 이상이면서 거래량이 전날대비 300% 이상 증가한 코스닥 종목을 모두 보여줘"
         ```python
         import pandas as pd
         target_date = pd.to_datetime('2024-08-30')
         found_stocks = []
-        for ticker, info in TICKER_INFO.items():
-            if info['market'] == 'KOSDAQ': # '시장'이 아닌 'market' 키를 사용
-                df = get_stock_data(ticker)
-                if target_date in df.index:
-                    row = df.loc[target_date]
+        tickers_to_check = [t for t, i in TICKER_INFO.items() if i['market'] == 'KOSDAQ']
+        for ticker in tickers_to_check[:400]:
+            df = get_stock_data(ticker)
+            rows = df[df.index == target_date]
+            if not rows.empty:
+                row = rows.iloc[0]
+                if not pd.isna(row['Price_change_pct']) and not pd.isna(row['Volume_change_pct']):
                     if row['Price_change_pct'] >= 5 and row['Volume_change_pct'] >= 300:
                         found_stocks.append(ticker)
         result = found_stocks
-        ```
-    -   질문: "2024-09-11부터 2024-10-11까지 데드크로스가 발생한 종목을 알려줘"
-        ```python
-        start_date = pd.to_datetime('2024-09-11')
-        end_date = pd.to_datetime('2024-10-11')
-        dead_cross_stocks = []
-        for ticker in list(TICKER_INFO.keys())[:400]:
-            df = get_stock_data(ticker)
-            df_period = df.loc[start_date:end_date]
-            # 데드크로스: 단기 이평선(MA20)이 장기 이평선(MA60)을 하향 돌파
-            if not df_period.empty and df_period.iloc[0]['MA20'] > df_period.iloc[0]['MA60']:
-                if any((df_period['MA20'] < df_period['MA60'])):
-                    dead_cross_stocks.append(ticker)
-        result = dead_cross_stocks
         ```
     """
     messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": f"질문: {user_query}"}]
