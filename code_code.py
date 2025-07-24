@@ -21,7 +21,7 @@ load_dotenv()
 
 # --- 1. 설정 (Configuration) ---
 # 네이버 클라우드 HyperClovaX API 키 및 정보 설정
-NCP_CLOVA_API_KEY = "nv-2a1068829344404c819642f6fd066503N1Mj"
+NCP_CLOVA_API_KEY = os.getenv("NCP_CLOVA_API_KEY", "nv-2a1068829344404c819642f6fd066503N1Mj")
 HYPERCLOVA_API_BASE_URL = "https://clovastudio.stream.ntruss.com/testapp/v3/chat-completions"
 MODEL_ID = "HCX-005"
 
@@ -87,48 +87,18 @@ COMPANY_NAME_TO_TICKER = {info['company_name']: ticker for ticker, info in TICKE
 
 
 # --- 2. 데이터 핸들러 (Data Handler) ---
-def add_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
-    """데이터프레임에 주요 기술적 지표를 추가합니다."""
-    if df.empty: return df
-    # 이동평균선
-    df['MA5'] = df['Close'].rolling(window=5).mean()
-    df['MA20'] = df['Close'].rolling(window=20).mean()
-    df['MA60'] = df['Close'].rolling(window=60).mean()
-    # RSI
-    delta = df['Close'].diff(1)
-    gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
-    loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
-    rs = gain / loss
-    df['RSI'] = 100 - (100 / (1 + rs))
-    # 볼린저 밴드
-    df['BB_mid'] = df['MA20']
-    df['BB_std'] = df['Close'].rolling(window=20).std()
-    df['BB_upper'] = df['BB_mid'] + (df['BB_std'] * 2)
-    df['BB_lower'] = df['BB_mid'] - (df['BB_std'] * 2)
-    # 전일 대비 거래량 변화율
-    df['Volume_change_pct'] = df['Volume'].pct_change() * 100
-    # 전일 대비 종가 등락률
-    df['Price_change_pct'] = df['Close'].pct_change() * 100
-    
-    # --- 기능 강화: 골든크로스 & 데드크로스 지표 추가 ---
-    df['prev_MA20'] = df['MA20'].shift(1)
-    df['prev_MA60'] = df['MA60'].shift(1)
-    df['Golden_Cross'] = (df['prev_MA20'] <= df['prev_MA60']) & (df['MA20'] > df['MA60'])
-    df['Dead_Cross'] = (df['prev_MA20'] >= df['prev_MA60']) & (df['MA20'] < df['MA60'])
-    
-    return df
-
 def get_stock_data(ticker: str) -> pd.DataFrame:
     """마스터 캐시를 사용하여 단일 종목의 전체 데이터를 가져옵니다."""
-    master_cache_file = os.path.join(DATA_CACHE_DIR, f"{ticker}_master_with_indicators.parquet")
+    master_cache_file = os.path.join(DATA_CACHE_DIR, f"{ticker}_master.parquet")
     
     if os.path.exists(master_cache_file):
         return pd.read_parquet(master_cache_file)
 
-    print(f"Cache miss for {ticker}. Downloading full data and calculating indicators.")
+    print(f"Cache miss for {ticker}. Downloading full data.")
     try:
         full_start_date = "2023-01-01"
         full_end_date = datetime.date.today().strftime('%Y-%m-%d')
+        # yfinance가 멀티레벨 컬럼을 반환하지 않도록 group_by='ticker'를 사용하지 않습니다.
         df_full = yf.download(ticker, start=full_start_date, end=full_end_date, progress=False)
         
         if df_full.empty or len(df_full.columns) == 0:
@@ -140,11 +110,9 @@ def get_stock_data(ticker: str) -> pd.DataFrame:
         if not df_full.index.is_unique:
             df_full = df_full[~df_full.index.duplicated(keep='first')]
 
-        # 기술적 지표 추가
-        df_with_indicators = add_technical_indicators(df_full)
-        df_with_indicators.to_parquet(master_cache_file)
+        df_full.to_parquet(master_cache_file)
         
-        return df_with_indicators
+        return df_full
     except Exception as e:
         print(f"Error processing {ticker}: {e}")
         return pd.DataFrame()
@@ -165,66 +133,97 @@ def call_hyperclova(messages: list[dict]) -> str:
 
 def generate_analysis_code_with_llm(user_query: str, previous_code: str | None = None, error_message: str | None = None) -> str:
     """사용자 질문을 기반으로 Pandas 분석 코드를 생성합니다. 오류 발생 시 자가 수정을 위해 이전 코드와 오류 메시지를 포함할 수 있습니다."""
-    # --- 프롬프트 강화: 안정성을 위한 '절대 규칙' 및 '자가 수정 가이드' 추가 ---
+    # --- [개선된 프롬프트] ---
     system_prompt = f"""
     당신은 사용자의 한국어 금융 질문을 Pandas 코드로 변환하는 Python 데이터 분석 전문가입니다.
     당신의 임무는 질문을 해결하는 실행 가능한 Python 코드 스니펫을 생성하는 것입니다.
     출력은 반드시 코드 블록 안에 있어야 하며, 다른 어떤 설명도 추가해서는 안 됩니다.
 
-    ## 사용 가능한 데이터 구조
-    -   `TICKER_INFO`: 딕셔너리. Key는 티커(예: "005930.KS"), Value는 `{{'company_name': '삼성전자', 'market': 'KOSPI'}}` 형식의 딕셔너리입니다.
-    -   `COMPANY_NAME_TO_TICKER`: 딕셔너리. Key는 회사명, Value는 티커입니다.
-    -   `get_stock_data(ticker)`: 함수. 티커를 인자로 받아 해당 종목의 전체 시계열 데이터가 담긴 DataFrame을 반환합니다.
+    ## 사용 가능한 데이터 구조 및 함수
+    -   `TICKER_INFO`: 종목의 메타 정보(회사명, 시장)가 담긴 딕셔너리.
+    -   `COMPANY_NAME_TO_TICKER`: 회사명을 티커로 변환하는 딕셔너리.
+    -   `get_stock_data(ticker)`: 종목의 전체 시계열 데이터를 담은 DataFrame을 반환하는 함수.
 
     ## DataFrame 컬럼 정보
-    -   `Open`, `High`, `Low`, `Close`, `Volume` (Series)
-    -   `MA5`, `MA20`, `MA60` (float)
-    -   `RSI`, `BB_upper`, `BB_lower` (float)
-    -   `Volume_change_pct`, `Price_change_pct` (float)
-    -   `Golden_Cross` (boolean), `Dead_Cross` (boolean)
+    -   `Open`, `High`, `Low`, `Close`, `Volume`
 
-    ## ★★★ 절대 규칙: 안전한 데이터 조회 방법 ★★★
-    -   특정 날짜의 단일 행(row)에서 값을 가져와 조건을 확인할 때는 **반드시 아래 절차를 따르세요.** 이것이 유일하게 100% 안전한 방법입니다.
+    ## ★★★ 매우 중요: 기술적 지표 직접 계산 ★★★
+    -   **DataFrame에는 기본 5개 컬럼(`Open`, `High`, `Low`, `Close`, `Volume`)만 존재합니다.**
+    -   질문을 해결하기 위해 이동평균(MA), RSI, 볼린저 밴드 등 **기술적 지표가 필요하다면, 반드시 코드 내에서 직접 계산해야 합니다.**
+
+    ## ★★★ 절대 규칙: `ValueError` 오류 방지를 위한 안전한 데이터 조회 ★★★
+    -   `ValueError: The truth value of a Series is ambiguous` 오류는 Pandas `Series` 객체에 직접 조건문을 사용할 때 발생합니다.
+    -   이 오류를 피하려면, **반드시 `.item()` 메소드를 사용하여 `Series`에서 실제 숫자 값을 추출해야 합니다.**
+
+    ### 경우 1: 특정 행(row)에서 값 조회 시
     1.  **행 필터링**: `rows = df[df.index == target_date]`
     2.  **존재 여부 확인**: `if not rows.empty:`
-    3.  **단일 값 추출**: 반드시 `Close`, `High`, `Low`, `Open`, `Volume`는 iloc을 2회 사용하고, 그 외는 iloc을 1회 사용하여 단일 값을 추출하세요. 예: `rows['Close'].iloc[0].iloc[0]` 또는 `rows['RSI'].iloc[0]`.
-    4.  **값이 유효한지(NaN이 아닌지) 확인하고 조건 비교**: `if not pd.isna(value) and value >= 70:`
+    3.  **단일 행 추출**: `row = rows.iloc[0]`
+    4.  **`.item()`으로 값 추출**: `target_volume = row['Volume'].item()`
+    5.  **조건문 사용**: `if target_volume > 10000:`
 
-    ## 규칙
-    1.  `import pandas as pd`를 포함한 모든 필수 라이브러리를 import 하세요.
+    ### 경우 2: 집계 함수(`.sum()`, `.mean()` 등) 결과 사용 시
+    1.  **집계 함수 호출**: `avg_volume_series = df['Volume'].mean()`
+    2.  **`.item()`으로 값 추출**: `avg_volume = avg_volume_series.item()`
+    3.  **조건문 사용**: `if some_value > avg_volume:`
+
+    ## 기타 규칙
+    1.  `import pandas as pd`, `import datetime`을 포함한 모든 필수 라이브러리를 import 하세요.
     2.  결과는 반드시 `result` 변수에 저장해야 합니다.
     3.  결과는 리스트(종목 목록 등) 또는 단일 값(가격 등)이어야 합니다.
     4.  코드는 `pd.to_datetime`을 사용하여 날짜를 처리해야 합니다.
     5.  질문에 '오늘'이나 '어제'가 있으면 `{datetime.date.today()}` 와 `{datetime.date.today() - datetime.timedelta(days=1)}`를 사용하세요.
 
-    ## 자가 수정 가이드
-    만약 오류 피드백을 받았다면, 다음을 확인하여 코드를 수정하세요:
-    1.  **`The truth value of a Series is ambiguous` 오류**: 반드시 `Close`, `High`, `Low`, `Open`, `Volume`는 iloc을 2회 사용하고, 그 외는 iloc을 1회 사용하여 단일 값을 추출하세요. 예: `rows['Close'].iloc[0].iloc[0]` 또는 `rows['RSI'].iloc[0]`.
-    2.  **`'DataFrame' object has no attribute 'item'` 오류**: DataFrame 객체에는 `.item()`을 쓸 수 없습니다. `rows['컬럼명'].iloc[0]`와 같이 값을 먼저 선택해야 합니다.
-    3.  **Key/Column 이름 오류**: `TICKER_INFO` 딕셔너리의 키는 `company_name`, `market` 입니다. `df`에는 이 정보가 없습니다. 회사 이름이 필요하면 `TICKER_INFO[ticker]['company_name']`으로 찾아야 합니다.
+    ## [개선된 예제]
+    -   질문: "오늘 거래량이 이전 20일 평균 거래량보다 500% 이상 급증한 종목을 알려줘"
+    ```python
+    import pandas as pd
+    import datetime
 
-    ## 예시
-    -   질문: "2025-01-20에 RSI가 70 이상인 과매수 종목을 알려줘"
-        ```python
-        import pandas as pd
-        target_date = pd.to_datetime('2025-01-20')
-        overbought_stocks = []
-        for ticker in list(TICKER_INFO.keys())[:400]:
-            df = get_stock_data(ticker)
-            rows = df[df.index == target_date]
-            if not rows.empty:
-                close_value = rows['Close'].iloc[0].iloc[0]
-                rsi_value = rows['RSI'].iloc[0]
-                if not pd.isna(rsi_value) and rsi_value >= 70:
-                    overbought_stocks.append(ticker)
-        result = overbought_stocks
-        ```
+    today_str = datetime.date.today().strftime('%Y-%m-%d')
+    target_date = pd.to_datetime(today_str)
+    surge_stocks = []
+
+    for ticker in list(TICKER_INFO.keys())
+        df = get_stock_data(ticker)
+        if len(df) < 21: # 최소 21일 데이터 필요 (기준일 1일 + 이전 20일)
+            continue
+
+        # target_date 이전의 20개 거래일 데이터 선택
+        df_before_target = df[df.index < target_date].tail(20)
+        
+        # target_date의 데이터 선택
+        rows_on_target = df[df.index == target_date]
+
+        # 데이터가 모두 존재하는지 확인
+        if not rows_on_target.empty and len(df_before_target) == 20:
+            try:
+                # ★★★ 규칙 준수: .item() 사용 ★★★
+                # 경우 2: 집계 함수 결과에서 .item()으로 스칼라 값 추출
+                avg_volume = df_before_target['Volume'].mean()
+                
+                # 경우 1: 특정 행에서 .item()으로 스칼라 값 추출
+                target_volume = rows_on_target.iloc[0]['Volume']
+
+                # 0으로 나누기 방지
+                if avg_volume > 0:
+                    increase_rate = (target_volume / avg_volume) * 100
+                    if increase_rate >= 500:
+                        surge_stocks.append(TICKER_INFO[ticker]['company_name'])
+
+            except Exception as e:
+                # 데이터 형식 문제 등 예외 발생 시 해당 종목은 건너뜁니다.
+                # print(f"Skipping {{ticker}} due to data issue: {{e}}")
+                continue
+
+    result = surge_stocks
+    ```
     """
     
     if previous_code and error_message:
         user_content = f"""
         이전 시도에서 아래 코드를 생성했지만, 다음과 같은 오류가 발생했습니다.
-        오류의 원인을 분석하고, '자가 수정 가이드'와 '절대 규칙'을 참고하여 문제를 해결한 올바른 코드를 다시 생성해주세요.
+        오류의 원인을 분석하고, 규칙을 참고하여 문제를 해결한 올바른 코드를 다시 생성해주세요.
 
         [기존 질문]
         {user_query}
@@ -244,6 +243,8 @@ def generate_analysis_code_with_llm(user_query: str, previous_code: str | None =
     llm_response = call_hyperclova(messages)
     code_match = re.search(r'```python\n(.*?)\n```', llm_response, re.DOTALL)
     if not code_match:
+        if "import pandas" in llm_response:
+            return llm_response
         raise ValueError("LLM이 유효한 Python 코드 블록을 생성하지 못했습니다.")
     return code_match.group(1)
 
@@ -260,7 +261,9 @@ def execute_analysis_code(code: str) -> any:
         exec(code, execution_scope)
         return execution_scope.get("result", "코드 실행 결과가 'result' 변수에 저장되지 않았습니다.")
     except Exception as e:
-        print(f"코드 실행 오류: {e}")
+        import traceback
+        error_details = traceback.format_exc()
+        print(f"코드 실행 오류:\n{error_details}")
         return f"분석 코드 실행 중 오류가 발생했습니다: {e}"
 
 def generate_final_answer_with_llm(user_query: str, code_result: any) -> str:
@@ -268,13 +271,11 @@ def generate_final_answer_with_llm(user_query: str, code_result: any) -> str:
     if isinstance(code_result, list) and not code_result:
          return "요청하신 조건에 맞는 종목을 찾지 못했습니다."
     
-    ticker_company_map = {ticker: info['company_name'] for ticker, info in TICKER_INFO.items()}
-    
     processed_result = code_result
     if isinstance(code_result, list):
         processed_result = [
-            f"{ticker_company_map.get(ticker, ticker)} ({ticker})"
-            for ticker in code_result
+            f"{COMPANY_NAME_TO_TICKER.get(item, item)} ({item})" if item in COMPANY_NAME_TO_TICKER else item
+            for item in code_result
         ]
 
     system_prompt = "당신은 친절한 금융 AI 비서입니다. 사용자의 질문과 시스템이 찾은 데이터를 바탕으로, 한국어로 자연스럽고 이해하기 쉽게 답변을 생성해야 합니다."
@@ -298,43 +299,36 @@ async def handle_agent_query(request: Request):
     if not user_query:
         raise HTTPException(status_code=400, detail="'question' 파라미터가 필요합니다.")
 
-    # --- 자가 수정 루프 추가 ---
-    max_retries = 5
+    max_retries = 3
     last_error = None
     analysis_code = None
     tool_result = None
 
     for attempt in range(max_retries):
         try:
-            # 1. LLM을 사용하여 분석 코드 생성 (오류 발생 시 피드백 포함)
             analysis_code = generate_analysis_code_with_llm(user_query, previous_code=analysis_code, error_message=last_error)
             print(f"--- 시도 {attempt + 1} ---")
-            print(f"Generated Code:\n{analysis_code}")
+            print(f"생성된 코드:\n{analysis_code}")
 
-            # 2. 생성된 코드 실행
             tool_result = execute_analysis_code(analysis_code)
-            print(f"Execution Result: {tool_result}")
+            print(f"실행 결과: {tool_result}")
 
-            # 실행 결과가 오류 메시지 문자열인지 확인
             if isinstance(tool_result, str) and tool_result.startswith("분석 코드 실행 중 오류가 발생했습니다:"):
                 last_error = tool_result
-                tool_result = None # 다음 시도를 위해 결과 초기화
+                tool_result = None
             else:
-                # 성공 시 루프 탈출
                 print("코드 실행 성공.")
                 break
 
         except Exception as e:
             last_error = str(e)
             print(f"시도 {attempt + 1} 실패: {last_error}")
-            tool_result = None # 다음 시도를 위해 결과 초기화
+            tool_result = None
     
-    # 모든 재시도 실패 시
     if tool_result is None:
         final_answer = f"죄송합니다. 요청을 처리하는 동안 반복적인 오류가 발생했습니다. 마지막 오류: {last_error}"
         return JSONResponse(content={'answer': final_answer})
 
-    # 3. 최종 답변 생성
     final_answer = generate_final_answer_with_llm(user_query, tool_result)
     return JSONResponse(content={'answer': final_answer})
 
