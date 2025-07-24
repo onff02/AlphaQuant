@@ -156,9 +156,8 @@ def call_hyperclova(messages: list[dict]) -> str:
         print(f"HyperClova API Error: {e}")
         raise HTTPException(status_code=503, detail="LLM 서비스 호출에 실패했습니다.")
 
-def generate_analysis_code_with_llm(user_query: str) -> str:
-    """사용자 질문을 기반으로 Pandas 분석 코드를 생성합니다."""
-    # --- 프롬프트 수정: 안정성 강화를 위한 모범 사례 추가 ---
+def generate_analysis_code_with_llm(user_query: str, previous_code: str | None = None, error_message: str | None = None) -> str:
+    """사용자 질문을 기반으로 Pandas 분석 코드를 생성합니다. 오류 발생 시 자가 수정을 위해 이전 코드와 오류 메시지를 포함할 수 있습니다."""
     system_prompt = f"""
     당신은 사용자의 한국어 금융 질문을 Pandas 코드로 변환하는 Python 데이터 분석 전문가입니다.
     당신의 임무는 질문을 해결하는 실행 가능한 Python 코드 스니펫을 생성하는 것입니다.
@@ -187,40 +186,28 @@ def generate_analysis_code_with_llm(user_query: str) -> str:
     3.  결과는 리스트(종목 목록 등) 또는 단일 값(가격 등)이어야 합니다.
     4.  코드는 `pd.to_datetime`을 사용하여 날짜를 처리해야 합니다.
     5.  질문에 '오늘'이나 '어제'가 있으면 `{datetime.date.today()}` 와 `{datetime.date.today() - datetime.timedelta(days=1)}`를 사용하세요.
-
-    ## 예시
-    -   질문: "2025-03-05에 볼린저 밴드 하단에 터치한 종목을 알려줘"
-        ```python
-        import pandas as pd
-        target_date = pd.to_datetime('2025-03-05')
-        touched_stocks = []
-        for ticker in list(TICKER_INFO.keys())[:400]:
-            df = get_stock_data(ticker)
-            rows = df[df.index == target_date]
-            if not rows.empty:
-                row = rows.iloc[0]
-                if not pd.isna(row['Close']) and not pd.isna(row['BB_lower']) and row['Close'] <= row['BB_lower']:
-                    touched_stocks.append(ticker)
-        result = touched_stocks
-        ```
-    -   질문: "2024-08-30에 등락률이 +5% 이상이면서 거래량이 전날대비 300% 이상 증가한 코스닥 종목을 모두 보여줘"
-        ```python
-        import pandas as pd
-        target_date = pd.to_datetime('2024-08-30')
-        found_stocks = []
-        tickers_to_check = [t for t, i in TICKER_INFO.items() if i['market'] == 'KOSDAQ']
-        for ticker in tickers_to_check[:400]:
-            df = get_stock_data(ticker)
-            rows = df[df.index == target_date]
-            if not rows.empty:
-                row = rows.iloc[0]
-                if not pd.isna(row['Price_change_pct']) and not pd.isna(row['Volume_change_pct']):
-                    if row['Price_change_pct'] >= 5 and row['Volume_change_pct'] >= 300:
-                        found_stocks.append(ticker)
-        result = found_stocks
-        ```
     """
-    messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": f"질문: {user_query}"}]
+    
+    if previous_code and error_message:
+        user_content = f"""
+        이전 시도에서 아래 코드를 생성했지만, 다음과 같은 오류가 발생했습니다.
+        오류의 원인을 분석하고, 문제를 해결하여 올바른 코드를 다시 생성해주세요.
+
+        [기존 질문]
+        {user_query}
+
+        [오류가 발생한 코드]
+        ```python
+        {previous_code}
+        ```
+
+        [오류 메시지]
+        {error_message}
+        """
+    else:
+        user_content = f"질문: {user_query}"
+
+    messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_content}]
     llm_response = call_hyperclova(messages)
     code_match = re.search(r'```python\n(.*?)\n```', llm_response, re.DOTALL)
     if not code_match:
@@ -278,22 +265,45 @@ async def handle_agent_query(request: Request):
     if not user_query:
         raise HTTPException(status_code=400, detail="'question' 파라미터가 필요합니다.")
 
-    try:
-        # 1. LLM을 사용하여 분석 코드 생성
-        analysis_code = generate_analysis_code_with_llm(user_query)
-        print(f"Generated Code:\n---\n{analysis_code}\n---")
+    # --- 자가 수정 루프 추가 ---
+    max_retries = 3
+    last_error = None
+    analysis_code = None
+    tool_result = None
 
-        # 2. 생성된 코드 실행
-        tool_result = execute_analysis_code(analysis_code)
-        print(f"Code Execution Result: {tool_result}")
+    for attempt in range(max_retries):
+        try:
+            # 1. LLM을 사용하여 분석 코드 생성 (오류 발생 시 피드백 포함)
+            analysis_code = generate_analysis_code_with_llm(user_query, previous_code=analysis_code, error_message=last_error)
+            print(f"--- 시도 {attempt + 1} ---")
+            print(f"Generated Code:\n{analysis_code}")
 
-        # 3. 실행 결과를 바탕으로 최종 답변 생성
-        final_answer = generate_final_answer_with_llm(user_query, tool_result)
+            # 2. 생성된 코드 실행
+            tool_result = execute_analysis_code(analysis_code)
+            print(f"Execution Result: {tool_result}")
+
+            # 실행 결과가 오류 메시지 문자열인지 확인
+            if isinstance(tool_result, str) and tool_result.startswith("분석 코드 실행 중 오류가 발생했습니다:"):
+                last_error = tool_result
+                tool_result = None # 다음 시도를 위해 결과 초기화
+            else:
+                # 성공 시 루프 탈출
+                print("코드 실행 성공.")
+                break
+
+        except Exception as e:
+            last_error = str(e)
+            print(f"시도 {attempt + 1} 실패: {last_error}")
+            tool_result = None # 다음 시도를 위해 결과 초기화
+    
+    # 모든 재시도 실패 시
+    if tool_result is None:
+        final_answer = f"죄송합니다. 요청을 처리하는 동안 반복적인 오류가 발생했습니다. 마지막 오류: {last_error}"
         return JSONResponse(content={'answer': final_answer})
 
-    except Exception as e:
-        print(f"Internal Server Error: {e}")
-        raise HTTPException(status_code=500, detail=f"서버 내부 오류 발생: {e}")
+    # 3. 최종 답변 생성
+    final_answer = generate_final_answer_with_llm(user_query, tool_result)
+    return JSONResponse(content={'answer': final_answer})
 
 
 # --- 서버 실행 ---
