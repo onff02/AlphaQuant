@@ -177,19 +177,18 @@ def generate_analysis_code_with_llm(user_query: str, previous_code: str | None =
     -   `get_stock_data(ticker)`: 함수. 티커를 인자로 받아 해당 종목의 전체 시계열 데이터가 담긴 DataFrame을 반환합니다.
 
     ## DataFrame 컬럼 정보
-    -   `Open`, `High`, `Low`, `Close`, `Volume`
-    -   `MA5`, `MA20`, `MA60`
-    -   `RSI`, `BB_upper`, `BB_lower`
-    -   `Volume_change_pct`, `Price_change_pct`
+    -   `Open`, `High`, `Low`, `Close`, `Volume` (Series)
+    -   `MA5`, `MA20`, `MA60` (float)
+    -   `RSI`, `BB_upper`, `BB_lower` (float)
+    -   `Volume_change_pct`, `Price_change_pct` (float)
     -   `Golden_Cross` (boolean), `Dead_Cross` (boolean)
 
-    ## ★★★ SUPER IMPORTANT RULE: 안전한 데이터 조회 방법 ★★★
-    -   특정 날짜의 단일 행(row)에서 값을 가져와 조건을 확인할 때는 **반드시 아래 4단계 절차를 따르세요.** 이것이 유일하게 100% 안전한 방법입니다.
+    ## ★★★ 절대 규칙: 안전한 데이터 조회 방법 ★★★
+    -   특정 날짜의 단일 행(row)에서 값을 가져와 조건을 확인할 때는 **반드시 아래 절차를 따르세요.** 이것이 유일하게 100% 안전한 방법입니다.
     1.  **행 필터링**: `rows = df[df.index == target_date]`
     2.  **존재 여부 확인**: `if not rows.empty:`
-    3.  **첫 번째 행에서 원하는 값(value)을 추출**: `value = rows['원하는컬럼명'].iloc[0]`
+    3.  **단일 값 추출**: 반드시 `Close`, `High`, `Low`, `Open`, `Volume`는 iloc을 2회 사용하고, 그 외는 iloc을 1회 사용하여 단일 값을 추출하세요. 예: `rows['Close'].iloc[0].iloc[0]` 또는 `rows['RSI'].iloc[0]`.
     4.  **값이 유효한지(NaN이 아닌지) 확인하고 조건 비교**: `if not pd.isna(value) and value >= 70:`
-    -   절대로 `df.loc[target_date]` 나 `row = rows.iloc[0]` 이후 `if row['컬럼명'] > 100:` 과 같이 `row` 자체를 조건문에 사용하지 마세요. `The truth value of a Series is ambiguous` 오류의 주된 원인입니다.
 
     ## 규칙
     1.  `import pandas as pd`를 포함한 모든 필수 라이브러리를 import 하세요.
@@ -200,8 +199,8 @@ def generate_analysis_code_with_llm(user_query: str, previous_code: str | None =
 
     ## 자가 수정 가이드
     만약 오류 피드백을 받았다면, 다음을 확인하여 코드를 수정하세요:
-    1.  **`The truth value of a Series is ambiguous` 오류**: 이 오류는 100% '절대 규칙'을 따르지 않았기 때문입니다. 코드를 수정하여 반드시 4단계 프로세스를 사용하세요.
-    2.  **`'DataFrame' object has no attribute 'item'` 오류**: 이 오류 또한 '절대 규칙'을 따르지 않았기 때문입니다. `rows`는 DataFrame이므로 `.item()`을 쓸 수 없습니다. `rows['컬럼명'].iloc[0]`으로 값을 먼저 선택해야 합니다.
+    1.  **`The truth value of a Series is ambiguous` 오류**: 반드시 `Close`, `High`, `Low`, `Open`, `Volume`는 iloc을 2회 사용하고, 그 외는 iloc을 1회 사용하여 단일 값을 추출하세요. 예: `rows['Close'].iloc[0].iloc[0]` 또는 `rows['RSI'].iloc[0]`.
+    2.  **`'DataFrame' object has no attribute 'item'` 오류**: DataFrame 객체에는 `.item()`을 쓸 수 없습니다. `rows['컬럼명'].iloc[0]`와 같이 값을 먼저 선택해야 합니다.
     3.  **Key/Column 이름 오류**: `TICKER_INFO` 딕셔너리의 키는 `company_name`, `market` 입니다. `df`에는 이 정보가 없습니다. 회사 이름이 필요하면 `TICKER_INFO[ticker]['company_name']`으로 찾아야 합니다.
 
     ## 예시
@@ -214,6 +213,7 @@ def generate_analysis_code_with_llm(user_query: str, previous_code: str | None =
             df = get_stock_data(ticker)
             rows = df[df.index == target_date]
             if not rows.empty:
+                close_value = rows['Close'].iloc[0].iloc[0]
                 rsi_value = rows['RSI'].iloc[0]
                 if not pd.isna(rsi_value) and rsi_value >= 70:
                     overbought_stocks.append(ticker)
