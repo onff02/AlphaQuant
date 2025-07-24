@@ -79,9 +79,7 @@ def get_krx_market_data():
         df_kosdaq['market'] = 'KOSDAQ'
         df_market = pd.concat([df_kospi, df_kosdaq]).reset_index(drop=True)
         
-        # --- 오류 수정 부분 ---
         # yfinance에서 사용할 Ticker 형식으로 변환
-        # f-string의 d서식 지정자 대신 문자열의 zfill() 메소드를 사용하여 오류 수정
         df_market['yfinance_ticker'] = df_market.apply(
             lambda row: f"{str(row['종목코드']).zfill(6)}.{'KS' if row['market'] == 'KOSPI' else 'KQ'}",
             axis=1
@@ -112,14 +110,24 @@ TICKERS, COMPANY_TICKER_MAP = get_krx_market_data()
 
 # --- 2. 데이터 핸들러 (Data Handler) ---
 def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
+    """
+    주식 데이터를 다운로드하고 시간대 정보를 제거하여 표준화합니다.
+    """
     cache_file = os.path.join(DATA_CACHE_DIR, f"{ticker}_{start_date}_{end_date}.parquet")
     if os.path.exists(cache_file):
-        return pd.read_parquet(cache_file)
+        df = pd.read_parquet(cache_file)
+        if df.index.tz is not None:
+            df.index = df.index.tz_localize(None)
+        return df
     else:
         print(f"Downloading {ticker} data from yfinance.")
         try:
             df = yf.download(ticker, start=start_date, end=end_date, progress=False)
             if df.empty: return pd.DataFrame()
+            
+            if df.index.tz is not None:
+                df.index = df.index.tz_localize(None)
+
             df.to_parquet(cache_file)
             return df
         except Exception as e:
@@ -140,25 +148,21 @@ def get_all_tickers_data(start_date: str, end_date: str) -> dict[str, pd.DataFra
 # --- 3. 금융 분석 도구 (Financial Analysis Tools) ---
 
 def _find_actual_trading_day(date_str: str, all_data: dict[str, pd.DataFrame]) -> pd.Timestamp | None:
-    """입력된 날짜와 가장 가까운 이전 거래일을 찾습니다. (오류 수정)"""
+    """입력된 날짜와 가장 가까운 이전 거래일을 찾습니다."""
     if not all_data:
         return None
     
-    # 모든 데이터프레임의 인덱스를 통합하여 전체 거래일 목록 생성
-    all_trading_days = pd.Index([])
+    trading_days_set = set()
     for df in all_data.values():
-        all_trading_days = all_trading_days.union(df.index)
+        trading_days_set.update(df.index)
     
-    if all_trading_days.empty:
+    if not trading_days_set:
         return None
 
-    # asof가 제대로 동작하려면 인덱스가 정렬되어 있어야 함
-    if not all_trading_days.is_monotonic_increasing:
-        all_trading_days = all_trading_days.sort_values()
+    all_trading_days = pd.DatetimeIndex(list(trading_days_set)).sort_values()
 
-    target_date = pd.to_datetime(date_str)
+    target_date = pd.to_datetime(date_str).tz_localize(None)
     
-    # asof를 사용하여 지정된 날짜 또는 그 이전의 가장 마지막 날짜를 찾음
     actual_date = all_trading_days.asof(target_date)
     
     if pd.isna(actual_date):
@@ -173,17 +177,16 @@ def _find_actual_trading_day(date_str: str, all_data: dict[str, pd.DataFrame]) -
 
 def get_price_on_date(ticker: str, date: str) -> dict | None:
     try:
-        # 날짜 범위를 넉넉하게 잡아 데이터 로드
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=7)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
         df = get_stock_data(ticker, start_date, end_date)
         if df.empty: return None
 
-        # 실제 거래일 찾기
         actual_date = _find_actual_trading_day(date, {ticker: df})
         if actual_date is None: return None
         
-        price = df.loc[actual_date]['Close']
+        # --- 오류 수정: iloc[0]을 사용하여 스칼라 값 보장 ---
+        price = df.loc[df.index == actual_date, 'Close'].iloc[0]
         return {"ticker": ticker, "date": actual_date.strftime('%Y-%m-%d'), "close_price": price}
     except Exception as e:
         print(f"Error in get_price_on_date: {e}")
@@ -201,8 +204,9 @@ def get_top_volume_stocks(date: str, top_n: int = 10) -> list[dict] | None:
         volume_list = []
         for ticker, df in all_data.items():
             if actual_date in df.index:
-                volume = df.loc[actual_date]['Volume']
-                volume_list.append({"ticker": ticker, "volume": volume})
+                # --- 오류 수정: iloc[0]을 사용하여 스칼라 값 보장 ---
+                volume = df.loc[df.index == actual_date, 'Volume'].iloc[0]
+                volume_list.append({"ticker": ticker, "volume": float(volume)})
         
         sorted_list = sorted(volume_list, key=lambda x: x['volume'], reverse=True)
         return sorted_list[:top_n]
@@ -223,13 +227,15 @@ def find_volume_increase_stocks(date: str, percentage_increase: float) -> list[d
         for ticker, df in all_data.items():
             if len(df) < 2: continue
             
-            # 실제 날짜의 인덱스 위치를 찾음
+            if actual_date not in df.index: continue
             date_loc = df.index.get_loc(actual_date)
+
             if date_loc > 0:
                 prev_date = df.index[date_loc - 1]
                 
-                today_volume = df.loc[actual_date, 'Volume']
-                prev_volume = df.loc[prev_date, 'Volume']
+                # --- 오류 수정: iloc[0]을 사용하여 스칼라 값 보장 ---
+                today_volume = df.loc[df.index == actual_date, 'Volume'].iloc[0]
+                prev_volume = df.loc[df.index == prev_date, 'Volume'].iloc[0]
 
                 if prev_volume > 0:
                     increase_ratio = (today_volume / prev_volume) - 1
@@ -254,16 +260,20 @@ def find_ma_crossover_stocks(date: str, ma_period: int = 50, percentage_threshol
             if len(df) < ma_period: continue
             df[f'MA{ma_period}'] = df['Close'].rolling(window=ma_period).mean()
             
-            if actual_date in df.index and not pd.isna(df.loc[actual_date, f'MA{ma_period}']):
+            if actual_date in df.index and not pd.isna(df.loc[df.index == actual_date, f'MA{ma_period}'].iloc[0]):
                 date_loc = df.index.get_loc(actual_date)
                 if date_loc > 0:
                     prev_date = df.index[date_loc - 1]
                     
-                    close_price = df.loc[actual_date, 'Close']
-                    ma_price = df.loc[actual_date, f'MA{ma_period}']
+                    # --- 오류 수정: iloc[0]을 사용하여 스칼라 값 보장 ---
+                    close_price = df.loc[df.index == actual_date, 'Close'].iloc[0]
+                    ma_price = df.loc[df.index == actual_date, f'MA{ma_period}'].iloc[0]
                     
+                    prev_close_price = df.loc[df.index == prev_date, 'Close'].iloc[0]
+                    prev_ma_price = df.loc[df.index == prev_date, f'MA{ma_period}'].iloc[0]
+
                     if close_price > ma_price * (1 + percentage_threshold / 100):
-                        if df.loc[prev_date, 'Close'] <= df.loc[prev_date, f'MA{ma_period}']:
+                        if prev_close_price <= prev_ma_price:
                              result_stocks.append({"ticker": ticker, "close_price": close_price, f"ma{ma_period}_price": round(ma_price, 2)})
         return result_stocks
     except Exception as e:
