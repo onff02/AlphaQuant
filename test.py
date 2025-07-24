@@ -35,23 +35,19 @@ if not os.path.exists(DATA_CACHE_DIR):
 # --- KRX에서 전체 Ticker 및 종목 정보 로딩 ---
 def get_krx_market_data():
     """
-    KRX 정보데이터시스템에서 전체 종목 티커와 '회사명-티커' 맵을 다운로드하고 캐싱합니다.
+    KRX 정보데이터시스템에서 전체 종목 티커, 이름, 시장 정보를 다운로드하고 캐싱합니다.
     """
-    ticker_cache_file = "tickers.json"
-    map_cache_file = "company_ticker_map.json"
+    ticker_info_cache_file = "ticker_info.json"
 
     # 캐시 파일이 존재하면 로드
-    if os.path.exists(ticker_cache_file) and os.path.exists(map_cache_file):
+    if os.path.exists(ticker_info_cache_file):
         print("Loading market data from cache.")
-        with open(ticker_cache_file, 'r', encoding='utf-8') as f:
-            tickers = json.load(f)
-        with open(map_cache_file, 'r', encoding='utf-8') as f:
-            company_map = json.load(f)
-        return tickers, company_map
+        with open(ticker_info_cache_file, 'r', encoding='utf-8') as f:
+            ticker_info = json.load(f)
+        return ticker_info
 
     print("Downloading all stock market data from KRX.")
     try:
-        # KOSPI 종목 다운로드
         headers = {'User-Agent': 'Mozilla/5.0'}
         otp_url = 'http://data.krx.co.kr/comm/fileDn/GenerateOTP/generate.cmd'
         down_url = 'http://data.krx.co.kr/comm/fileDn/download_csv/download.cmd'
@@ -74,38 +70,44 @@ def get_krx_market_data():
         response_kosdaq.encoding = 'euc-kr'
         df_kosdaq = pd.read_csv(io.StringIO(response_kosdaq.text))
 
-        # 데이터 가공
         df_kospi['market'] = 'KOSPI'
         df_kosdaq['market'] = 'KOSDAQ'
         df_market = pd.concat([df_kospi, df_kosdaq]).reset_index(drop=True)
         
-        # yfinance에서 사용할 Ticker 형식으로 변환
         df_market['yfinance_ticker'] = df_market.apply(
             lambda row: f"{str(row['종목코드']).zfill(6)}.{'KS' if row['market'] == 'KOSPI' else 'KQ'}",
             axis=1
         )
         
-        all_tickers = df_market['yfinance_ticker'].tolist()
-        # 회사명을 Key, Ticker를 Value로 하는 딕셔너리 생성
-        company_map = pd.Series(df_market.yfinance_ticker.values, index=df_market.종목명).to_dict()
+        # GENERALIZATION: Ticker 정보를 더 구조적으로 관리
+        ticker_info = {
+            row['yfinance_ticker']: {
+                'company_name': row['종목명'],
+                'market': row['market']
+            } for _, row in df_market.iterrows()
+        }
 
         # 캐시 파일 저장
-        with open(ticker_cache_file, 'w', encoding='utf-8') as f:
-            json.dump(all_tickers, f)
-        with open(map_cache_file, 'w', encoding='utf-8') as f:
-            json.dump(company_map, f, ensure_ascii=False, indent=2)
+        with open(ticker_info_cache_file, 'w', encoding='utf-8') as f:
+            json.dump(ticker_info, f, ensure_ascii=False, indent=2)
 
-        print(f"Saved {len(all_tickers)} tickers and {len(company_map)} companies.")
-        return all_tickers, company_map
+        print(f"Saved {len(ticker_info)} tickers.")
+        return ticker_info
 
     except Exception as e:
         print(f"Error downloading tickers from KRX: {e}")
         print("Falling back to the default ticker list.")
-        default_tickers = ["005930.KS", "000660.KS", "035420.KS", "035720.KS", "005380.KS", "051910.KS"]
-        default_map = {"삼성전자": "005930.KS", "SK하이닉스": "000660.KS", "NAVER": "035420.KS", "카카오": "035720.KS", "현대차": "005380.KS", "LG화학": "051910.KS"}
-        return default_tickers, default_map
+        return {
+            "005930.KS": {"company_name": "삼성전자", "market": "KOSPI"},
+            "000660.KS": {"company_name": "SK하이닉스", "market": "KOSPI"},
+            "035420.KS": {"company_name": "NAVER", "market": "KOSPI"},
+            "035720.KS": {"company_name": "카카오", "market": "KOSPI"},
+            "005380.KS": {"company_name": "현대차", "market": "KOSPI"},
+            "051910.KS": {"company_name": "LG화학", "market": "KOSPI"}
+        }
 
-TICKERS, COMPANY_TICKER_MAP = get_krx_market_data()
+TICKER_INFO = get_krx_market_data()
+COMPANY_NAME_TO_TICKER = {info['company_name']: ticker for ticker, info in TICKER_INFO.items()}
 
 
 # --- 2. 데이터 핸들러 (Data Handler) ---
@@ -125,11 +127,9 @@ def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
             df = yf.download(ticker, start=start_date, end=end_date, progress=False)
             if df.empty: return pd.DataFrame()
             
-            # 시간대 정보 제거
             if df.index.tz is not None:
                 df.index = df.index.tz_localize(None)
 
-            # 중복 인덱스 제거 (안정성 강화)
             if not df.index.is_unique:
                 print(f"Warning: Duplicate index found for {ticker}. Keeping first entry.")
                 df = df[~df.index.duplicated(keep='first')]
@@ -140,11 +140,23 @@ def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
             print(f"Error downloading {ticker}: {e}")
             return pd.DataFrame()
 
-def get_all_tickers_data(start_date: str, end_date: str) -> dict[str, pd.DataFrame]:
+def get_all_tickers_data(start_date: str, end_date: str, market: str | None = None) -> dict[str, pd.DataFrame]:
     all_data = {}
-    print(f"Fetching data for {len(TICKERS)} tickers...")
-    # For demonstration, limit the number of tickers
-    for ticker in TICKERS[:100]: # 모든 티커를 대상으로 하면 시간이 매우 오래 걸리므로 100개로 제한
+    
+    # GENERALIZATION: 시장별 필터링 기능 추가
+    target_tickers = list(TICKER_INFO.keys())
+    if market:
+        market_upper = market.upper()
+        target_tickers = [
+            ticker for ticker, info in TICKER_INFO.items() 
+            if info['market'].upper() == market_upper
+        ]
+
+    # 정확도와 속도의 균형을 위해 조회 종목 수 제한
+    target_tickers = target_tickers[:400]
+    print(f"Fetching data for {len(target_tickers)} tickers" + (f" in {market} market." if market else "."))
+
+    for ticker in target_tickers:
         df = get_stock_data(ticker, start_date, end_date)
         if not df.empty:
             all_data[ticker] = df
@@ -191,18 +203,17 @@ def get_price_on_date(ticker: str, date: str) -> dict | None:
         actual_date = _find_actual_trading_day(date, {ticker: df})
         if actual_date is None: return None
         
-        # --- 오류 수정: .loc 및 float() 캐스팅으로 스칼라 값 보장 ---
         price = float(df.loc[actual_date, 'Close'])
         return {"ticker": ticker, "date": actual_date.strftime('%Y-%m-%d'), "close_price": price}
     except Exception as e:
         print(f"Error in get_price_on_date: {type(e).__name__} - {e}")
     return None
 
-def get_top_volume_stocks(date: str, top_n: int = 10) -> list[dict] | None:
+def get_top_volume_stocks(date: str, top_n: int = 10, market: str | None = None) -> list[dict] | None:
     try:
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=7)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
-        all_data = get_all_tickers_data(start_date, end_date)
+        all_data = get_all_tickers_data(start_date, end_date, market)
         
         actual_date = _find_actual_trading_day(date, all_data)
         if actual_date is None: return []
@@ -210,7 +221,6 @@ def get_top_volume_stocks(date: str, top_n: int = 10) -> list[dict] | None:
         volume_list = []
         for ticker, df in all_data.items():
             if actual_date in df.index:
-                # --- 오류 수정: .loc 및 float() 캐스팅으로 스칼라 값 보장 ---
                 volume = float(df.loc[actual_date, 'Volume'])
                 volume_list.append({"ticker": ticker, "volume": volume})
         
@@ -220,16 +230,17 @@ def get_top_volume_stocks(date: str, top_n: int = 10) -> list[dict] | None:
         print(f"Error in get_top_volume_stocks: {type(e).__name__} - {e}")
         return None
 
-def find_volume_increase_stocks(date: str, percentage_increase: float) -> list[dict] | None:
+def find_price_change_stocks(date: str, top_n: int = 5, change_type: str = 'increase', market: str | None = None) -> list[dict] | None:
+    """전일 대비 가격 상승률 또는 하락률이 높은 상위 N개 종목을 찾습니다."""
     try:
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=10)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
-        all_data = get_all_tickers_data(start_date, end_date)
+        all_data = get_all_tickers_data(start_date, end_date, market)
         
         actual_date = _find_actual_trading_day(date, all_data)
         if actual_date is None: return []
 
-        result_stocks = []
+        change_list = []
         for ticker, df in all_data.items():
             if len(df) < 2: continue
             
@@ -239,24 +250,28 @@ def find_volume_increase_stocks(date: str, percentage_increase: float) -> list[d
             if date_loc > 0:
                 prev_date = df.index[date_loc - 1]
                 
-                # --- 오류 수정: .loc 및 float() 캐스팅으로 스칼라 값 보장 ---
-                today_volume = float(df.loc[actual_date, 'Volume'])
-                prev_volume = float(df.loc[prev_date, 'Volume'])
+                today_price = float(df.loc[actual_date, 'Close'])
+                prev_price = float(df.loc[prev_date, 'Close'])
 
-                if prev_volume > 0:
-                    increase_ratio = (today_volume / prev_volume) - 1
-                    if increase_ratio * 100 >= percentage_increase:
-                        result_stocks.append({"ticker": ticker, "increase_percentage": round(increase_ratio * 100, 2)})
-        return result_stocks
+                if prev_price > 0:
+                    change_rate = ((today_price / prev_price) - 1) * 100
+                    change_list.append({"ticker": ticker, "change_rate": round(change_rate, 2)})
+
+        reverse_sort = True if change_type == 'increase' else False
+        sorted_list = sorted(change_list, key=lambda x: x['change_rate'], reverse=reverse_sort)
+        
+        return sorted_list[:top_n]
     except Exception as e:
-        print(f"Error in find_volume_increase_stocks: {type(e).__name__} - {e}")
+        print(f"Error in find_price_change_stocks: {type(e).__name__} - {e}")
     return None
 
-def find_ma_crossover_stocks(date: str, ma_period: int = 50, percentage_threshold: float = 10.0) -> list[dict] | None:
+# --- 기능 복원: 이동평균선 돌파 종목 검색 ---
+def find_ma_crossover_stocks(date: str, top_n: int = 5, ma_period: int = 50, percentage_threshold: float = 10.0, market: str | None = None) -> list[dict] | None:
+    """이동평균선을 일정 비율 이상 상향 돌파한 종목을 찾습니다."""
     try:
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=ma_period + 10)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
-        all_data = get_all_tickers_data(start_date, end_date)
+        all_data = get_all_tickers_data(start_date, end_date, market)
 
         actual_date = _find_actual_trading_day(date, all_data)
         if actual_date is None: return []
@@ -267,7 +282,6 @@ def find_ma_crossover_stocks(date: str, ma_period: int = 50, percentage_threshol
             df[f'MA{ma_period}'] = df['Close'].rolling(window=ma_period).mean()
             
             if actual_date in df.index:
-                # --- 오류 수정: .loc 및 float() 캐스팅으로 스칼라 값 보장 ---
                 ma_price = float(df.loc[actual_date, f'MA{ma_period}'])
 
                 if not pd.isna(ma_price):
@@ -286,7 +300,7 @@ def find_ma_crossover_stocks(date: str, ma_period: int = 50, percentage_threshol
                                      "close_price": close_price, 
                                      f"ma{ma_period}_price": round(ma_price, 2)
                                 })
-        return result_stocks
+        return result_stocks[:top_n]
     except Exception as e:
         print(f"Error in find_ma_crossover_stocks: {type(e).__name__} - {e}")
     return None
@@ -294,7 +308,7 @@ def find_ma_crossover_stocks(date: str, ma_period: int = 50, percentage_threshol
 
 # --- 4. LLM 핸들러 (LLM Handler) ---
 def call_hyperclova(messages: list[dict]) -> str:
-    """HyperClovaX Chat Completion API를 호출하는 함수 (사용자 제공 코드로 수정)"""
+    """HyperClovaX Chat Completion API를 호출하는 함수"""
     headers = {
         'Authorization': f'Bearer {NCP_CLOVA_API_KEY}',
         'Content-Type': 'application/json; charset=utf-8',
@@ -304,8 +318,8 @@ def call_hyperclova(messages: list[dict]) -> str:
         "model": MODEL_ID,
         "messages": messages,
         "maxTokens": 1024,
-        "temperature": 0.2,
-        "topP": 0.85,
+        "temperature": 0.1,
+        "topP": 0.8,
         "includeAiFilters": False,
         "requestId": str(uuid.uuid4())
     }
@@ -327,32 +341,56 @@ def analyze_intent_with_llm(user_query: str) -> dict:
     """LLM을 사용하여 사용자의 의도와 파라미터를 분석"""
     
     system_prompt = f"""
-    당신은 사용자의 한국어 질문을 분석하여 금융 작업을 수행하기 위한 JSON 형식으로 변환하는 금융 전문가입니다.
-    출력은 반드시 JSON 객체 형식이어야 합니다. 다른 설명은 절대 추가하지 마세요.
+    당신은 사용자의 한국어 질문을 기계가 실행할 수 있는 구조화된 JSON 형식으로 변환하는 금융 분석 전문가입니다.
+    당신의 출력은 반드시 단일 JSON 객체여야 하며, 다른 어떤 설명도 추가해서는 안 됩니다.
 
-    1. 사용자의 의도(intent)를 다음 중 하나로 분류하세요:
-    - "get_price": 특정 날짜의 주식 종가 조회
-    - "get_top_volume": 특정 날짜의 거래량 상위 종목 조회
-    - "find_volume_increase": 전일 대비 거래량 급증 종목 검색
-    - "find_ma_crossover": 이동평균선 상향 돌파 종목 검색
-    - "ambiguous_query": '최근', '많이' 등 기준이 모호하여 명확화가 필요한 경우
-    - "unknown": 위 의도에 해당하지 않는 경우
+    ## 당신의 임무
+    1.  사용자의 질문을 분석하여 `intent`(의도)를 결정하세요.
+    2.  해당 의도에 필요한 모든 `params`(파라미터)를 추출하세요.
+    3.  질문이 모호할 경우, 의도를 `ambiguous_query`로 설정하고 그 이유를 설명하세요.
 
-    2. 질문에서 다음 파라미터(parameter)를 추출하세요:
-    - "company_name": 회사 이름 (예: "삼성전자")
-    - "date": 'YYYY-MM-DD' 형식의 날짜. "오늘"은 {datetime.date.today().strftime('%Y-%m-%d')}, "어제"는 {(datetime.date.today() - datetime.timedelta(days=1)).strftime('%Y-%m-%d')}로 변환하세요.
-    - "number_1": 질문에 포함된 첫 번째 숫자 (예: 거래량 상승률, 상위 개수, 이평선 기간 등)
-    - "number_2": 질문에 포함된 두 번째 숫자 (예: 이평선 돌파율)
+    ## 오늘 날짜: {datetime.date.today().strftime('%Y-%m-%d')}
 
-    ## 예시 ##
-    질문: 삼성전자 어제 종가 얼마야?
-    {{
-        "intent": "get_price",
-        "params": {{
-            "company_name": "삼성전자",
-            "date": "{(datetime.date.today() - datetime.timedelta(days=1)).strftime('%Y-%m-%d')}"
-        }}
-    }}
+    ## 의도 및 파라미터
+    -   `get_price`: 특정 날짜의 주식 종가를 조회합니다.
+        -   `company_name` (문자열, 필수): 회사 이름.
+        -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
+    -   `get_top_volume`: 특정 날짜의 거래량 상위 N개 종목을 조회합니다.
+        -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
+        -   `number_1` (정수, 선택, 기본값: 10): 반환할 종목의 수.
+        -   `market` (문자열, 선택, "KOSPI" 또는 "KOSDAQ"): 대상 시장.
+    -   `find_price_change`: 가격 상승률 또는 하락률이 가장 높은 종목을 찾습니다.
+        -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
+        -   `number_1` (정수, 선택, 기본값: 5): 반환할 종목의 수.
+        -   `change_type` (문자열, 필수, "increase" 또는 "decrease"): 상승 종목("많이 오른", "상승률 높은") 또는 하락 종목("많이 내린", "하락률 높은")을 찾을지 여부.
+        -   `market` (문자열, 선택, "KOSPI" 또는 "KOSDAQ"): 대상 시장.
+    -   `find_ma_crossover`: 이동평균선 상향 돌파 종목을 찾습니다.
+        -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
+        -   `number_1` (정수, 필수): 이동평균선 기간 (예: 20, 60, 120).
+        -   `number_2` (실수, 선택, 기본값: 0.0): 돌파 시 최소 상승률 (예: 5% 이상 돌파 시 5.0).
+        -   `number_3` (정수, 선택, 기본값: 5): 반환할 종목의 수.
+        -   `market` (문자열, 선택, "KOSPI" 또는 "KOSDAQ"): 대상 시장.
+    -   `ambiguous_query`: 질문이 너무 모호하여 실행할 수 없는 경우.
+        -   `reason` (문자열, 필수): 무엇이 모호한지 설명합니다.
+    -   `unknown`: 의도를 파악할 수 없는 경우.
+
+    ## 예시
+    -   질문: "삼성전자 어제 종가 얼마야?"
+        ```json
+        {{ "intent": "get_price", "params": {{ "company_name": "삼성전자", "date": "{(datetime.date.today() - datetime.timedelta(days=1)).strftime('%Y-%m-%d')}" }} }}
+        ```
+    -   질문: "오늘 코스피에서 거래량 제일 많았던 주식 10개 보여줘"
+        ```json
+        {{ "intent": "get_top_volume", "params": {{ "date": "{datetime.date.today().strftime('%Y-%m-%d')}", "number_1": 10, "market": "KOSPI" }} }}
+        ```
+    -   질문: "2025-03-05에 KOSDAQ에서 하락률 높은 종목 5개는?"
+        ```json
+        {{ "intent": "find_price_change", "params": {{ "date": "2025-03-05", "number_1": 5, "change_type": "decrease", "market": "KOSDAQ" }} }}
+        ```
+    -   질문: "어제 20일 이동평균선을 돌파한 코스피 주식 3개만 알려줘"
+        ```json
+        {{ "intent": "find_ma_crossover", "params": {{ "date": "{(datetime.date.today() - datetime.timedelta(days=1)).strftime('%Y-%m-%d')}", "number_1": 20, "number_3": 3, "market": "KOSPI" }} }}
+        ```
     """
     
     messages = [
@@ -364,12 +402,12 @@ def analyze_intent_with_llm(user_query: str) -> dict:
         llm_response = call_hyperclova(messages)
         json_match = re.search(r'\{.*\}', llm_response, re.DOTALL)
         if not json_match:
-            raise ValueError("LLM 응답에서 JSON 객체를 찾을 수 없습니다.")
+            raise ValueError("LLM response does not contain a valid JSON object.")
         
         intent_data = json.loads(json_match.group())
         return intent_data
     except (json.JSONDecodeError, ValueError) as e:
-        print(f"LLM 응답 파싱 오류: {e}\n응답 내용: {llm_response}")
+        print(f"LLM response parsing error: {e}\nResponse content: {llm_response}")
         return {"intent": "unknown", "params": {}}
     except HTTPException as e:
         raise e
@@ -378,10 +416,10 @@ def analyze_intent_with_llm(user_query: str) -> dict:
 def generate_final_answer_with_llm(user_query: str, tool_result: any, intent_data: dict) -> str:
     """Tool 실행 결과를 바탕으로 최종 답변 생성"""
 
-    if tool_result is None or not tool_result:
+    if tool_result is None or (isinstance(tool_result, list) and not tool_result):
         return "요청하신 조건에 맞는 종목을 찾지 못했거나 데이터를 가져오는 데 실패했습니다."
 
-    ticker_company_map = {v: k for k, v in COMPANY_TICKER_MAP.items()}
+    ticker_company_map = {ticker: info['company_name'] for ticker, info in TICKER_INFO.items()}
     
     processed_result = tool_result
     if isinstance(tool_result, list):
@@ -393,9 +431,14 @@ def generate_final_answer_with_llm(user_query: str, tool_result: any, intent_dat
         processed_result['company_name'] = ticker_company_map.get(tool_result['ticker'], tool_result['ticker'])
 
     system_prompt = """
-    당신은 친절하고 유능한 금융 AI 비서입니다.
-    사용자의 질문과 시스템이 찾아낸 데이터를 바탕으로, 한국어로 자연스럽고 이해하기 쉽게 답변을 생성해야 합니다.
-    데이터를 단순히 나열하는 대신, 질문의 맥락에 맞게 문장을 완성해주세요.
+    당신은 친절하고 유용한 금융 AI 비서입니다. 당신의 목표는 제공된 데이터에만 근거하여 정확하고 이해하기 쉬운 답변을 한국어로 제공하는 것입니다.
+
+    다음 단계를 따르세요:
+    1.  **분석**: 사용자의 원본 질문과 시스템이 찾은 데이터를 살펴보세요.
+    2.  **생각**: 데이터가 질문에 어떻게 답하는지 한 문장으로 간략하게 설명하세요. 이것은 당신의 내부적인 사고 과정입니다.
+    3.  **답변**: 사용자를 위해 최종적이고, 정중하며, 명확한 답변을 한국어로 작성하세요. 최종 답변에 당신의 사고 과정을 포함하지 마세요.
+
+    당신의 출력은 "thought"와 "final_answer"라는 두 개의 키를 가진 JSON 객체여야 합니다.
     """
     
     user_prompt = f"""
@@ -403,10 +446,11 @@ def generate_final_answer_with_llm(user_query: str, tool_result: any, intent_dat
     "{user_query}"
 
     ## 시스템이 찾은 데이터
+    ```json
     {json.dumps(processed_result, ensure_ascii=False, indent=2)}
+    ```
 
-    ## 답변 생성
-    위 정보를 바탕으로 사용자에게 최종 답변을 생성해주세요.
+    이제 "thought"와 "final_answer"를 포함한 JSON을 생성해주세요.
     """
 
     messages = [
@@ -415,9 +459,18 @@ def generate_final_answer_with_llm(user_query: str, tool_result: any, intent_dat
     ]
 
     try:
-        final_answer = call_hyperclova(messages)
-        return final_answer
-    except HTTPException:
+        llm_response = call_hyperclova(messages)
+        print(f"LLM Response: {llm_response}")
+        json_match = re.search(r'\{.*\}', llm_response, re.DOTALL)
+        if not json_match:
+            raise ValueError("LLM response for final answer is not a valid JSON object.")
+            
+        response_data = json.loads(json_match.group())
+        print(f"LLM Thought: {response_data.get('thought')}")
+        return response_data.get("final_answer", "답변을 생성하는 중 오류가 발생했습니다.")
+
+    except (HTTPException, json.JSONDecodeError, ValueError) as e:
+        print(f"Error generating final answer: {e}")
         return "답변을 생성하는 데 실패했습니다. 잠시 후 다시 시도해주세요."
 
 
@@ -436,27 +489,43 @@ async def handle_agent_query(request: Request):
         intent_data = analyze_intent_with_llm(user_query)
         intent = intent_data.get("intent")
         params = intent_data.get("params", {})
-        print(f"Intent: {intent}, Params: {params}")
+        print(f"Intent Analysis Result: {intent_data}")
 
         # 2. 도구 실행
         tool_result = None
         if intent == "get_price":
             company_name = params.get("company_name")
-            if company_name and company_name in COMPANY_TICKER_MAP:
-                params['ticker'] = COMPANY_TICKER_MAP[company_name]
+            if company_name and company_name in COMPANY_NAME_TO_TICKER:
+                params['ticker'] = COMPANY_NAME_TO_TICKER[company_name]
                 tool_result = get_price_on_date(params['ticker'], params['date'])
             else:
                 return JSONResponse(content={'answer': f"'{company_name}'에 해당하는 종목을 찾을 수 없습니다."})
 
         elif intent == "get_top_volume":
-            tool_result = get_top_volume_stocks(params['date'], int(params.get('number_1', 10)))
+            tool_result = get_top_volume_stocks(
+                date=params['date'], 
+                top_n=int(params.get('number_1', 10)),
+                market=params.get('market')
+            )
         
-        elif intent == "find_volume_increase":
-            tool_result = find_volume_increase_stocks(params['date'], float(params.get('number_1', 15)))
-
+        elif intent == "find_price_change":
+            tool_result = find_price_change_stocks(
+                date=params['date'],
+                top_n=int(params.get('number_1', 5)),
+                change_type=params.get('change_type', 'increase'),
+                market=params.get('market')
+            )
+        
+        # --- 기능 복원: 이동평균선 돌파 처리 로직 ---
         elif intent == "find_ma_crossover":
-            tool_result = find_ma_crossover_stocks(params['date'], int(params.get('number_1', 50)), float(params.get('number_2', 10)))
-        
+            tool_result = find_ma_crossover_stocks(
+                date=params['date'],
+                ma_period=int(params.get('number_1', 50)),
+                percentage_threshold=float(params.get('number_2', 0.0)),
+                top_n=int(params.get('number_3', 5)),
+                market=params.get('market')
+            )
+
         elif intent == "ambiguous_query":
             reason = params.get('reason', "질문이 모호합니다.")
             final_answer = f"질문을 더 명확하게 해주시겠어요? 예를 들어, '최근' 대신 '최근 1주일'과 같이 구체적인 기간을 명시해주시면 좋습니다. ({reason})"
@@ -465,6 +534,8 @@ async def handle_agent_query(request: Request):
         else: # unknown
             final_answer = "죄송합니다. 질문의 의도를 파악하지 못했습니다. 더 명확하게 질문해주시겠어요?"
             return JSONResponse(content={'answer': final_answer})
+
+        print(f"Tool Execution Result: {tool_result}")
 
         # 3. 답변 생성
         final_answer = generate_final_answer_with_llm(user_query, tool_result, intent_data)
