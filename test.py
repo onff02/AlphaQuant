@@ -114,14 +114,11 @@ COMPANY_NAME_TO_TICKER = {info['company_name']: ticker for ticker, info in TICKE
 def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
     """
     효율적인 마스터 캐시를 사용하여 주식 데이터를 가져옵니다.
-    요청된 범위가 캐시에 있으면 바로 반환하고, 없으면 전체 데이터를 다운로드하여 캐시를 생성합니다.
     """
     master_cache_file = os.path.join(DATA_CACHE_DIR, f"{ticker}_master.parquet")
     
-    # 마스터 캐시 파일이 있는지 확인
     if os.path.exists(master_cache_file):
         df_master = pd.read_parquet(master_cache_file)
-        # --- 오류 수정 핵심: 인덱스가 DatetimeIndex인지 먼저 확인 ---
         if isinstance(df_master.index, pd.DatetimeIndex) and df_master.index.tz is not None:
             df_master.index = df_master.index.tz_localize(None)
         
@@ -132,19 +129,17 @@ def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
             req_end = pd.to_datetime(end_date)
 
             if cache_start <= req_start and cache_end >= req_end:
-                print(f"Cache hit for {ticker}. Loading from master cache.")
                 return df_master.loc[start_date:end_date]
         else:
              return pd.DataFrame()
 
-    print(f"Cache miss for {ticker}. Downloading full data range to create master cache.")
+    print(f"Cache miss for {ticker}. Downloading full data range.")
     try:
         full_start_date = "2023-01-01"
         full_end_date = datetime.date.today().strftime('%Y-%m-%d')
         df_full = yf.download(ticker, start=full_start_date, end=full_end_date, progress=False)
         
         if df_full.empty or len(df_full.columns) == 0:
-            print(f"Warning: No data for {ticker}. Creating empty cache.")
             pd.DataFrame().to_parquet(master_cache_file)
             return pd.DataFrame()
         
@@ -191,7 +186,6 @@ def _find_actual_trading_day(date_str: str, all_data: dict[str, pd.DataFrame]) -
     
     trading_days_set = set()
     for df in all_data.values():
-        # --- 오류 수정 핵심: 인덱스가 DatetimeIndex인지 먼저 확인 ---
         if isinstance(df.index, pd.DatetimeIndex):
             trading_days_set.update(df.index)
     
@@ -286,7 +280,76 @@ def find_price_change_stocks(date: str, top_n: int = 5, change_type: str = 'incr
         print(f"Error in find_price_change_stocks: {type(e).__name__} - {e}")
     return None
 
-def find_ma_crossover_stocks(date: str, top_n: int = 5, ma_period: int = 50, percentage_threshold: float = 10.0, market: str | None = None) -> list[dict] | None:
+def find_rsi_stocks(date: str, top_n: int = 5, rsi_threshold: int = 70, condition: str = 'over', market: str | None = None) -> list[dict] | None:
+    """RSI가 특정 값 이상(과매수)이거나 이하(과매도)인 종목을 찾습니다."""
+    try:
+        # RSI 계산을 위해 최소 15일 데이터 필요
+        start_date = (pd.to_datetime(date) - pd.Timedelta(days=30)).strftime('%Y-%m-%d')
+        end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
+        all_data = get_all_tickers_data(start_date, end_date, market)
+
+        actual_date = _find_actual_trading_day(date, all_data)
+        if actual_date is None: return []
+
+        rsi_stocks = []
+        for ticker, df in all_data.items():
+            if len(df) < 15: continue
+            
+            delta = df['Close'].diff(1)
+            gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+            loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+            rs = gain / loss
+            df['RSI'] = 100 - (100 / (1 + rs))
+
+            if actual_date in df.index:
+                rsi_value = float(df.loc[actual_date, 'RSI'])
+                if not pd.isna(rsi_value):
+                    if condition == 'over' and rsi_value >= rsi_threshold:
+                        rsi_stocks.append({"ticker": ticker, "rsi": round(rsi_value, 2)})
+                    elif condition == 'under' and rsi_value <= rsi_threshold:
+                        rsi_stocks.append({"ticker": ticker, "rsi": round(rsi_value, 2)})
+        
+        reverse_sort = True if condition == 'over' else False
+        sorted_list = sorted(rsi_stocks, key=lambda x: x['rsi'], reverse=reverse_sort)
+
+        return sorted_list[:top_n]
+    except Exception as e:
+        print(f"Error in find_rsi_stocks: {type(e).__name__} - {e}")
+    return None
+
+def find_volume_surge_stocks(date: str, top_n: int = 5, period: int = 20, surge_rate: int = 500, market: str | None = None) -> list[dict] | None:
+    """평균 거래량 대비 거래량이 급증한 종목을 찾습니다."""
+    try:
+        start_date = (pd.to_datetime(date) - pd.Timedelta(days=period + 10)).strftime('%Y-%m-%d')
+        end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
+        all_data = get_all_tickers_data(start_date, end_date, market)
+
+        actual_date = _find_actual_trading_day(date, all_data)
+        if actual_date is None: return []
+
+        surge_stocks = []
+        for ticker, df in all_data.items():
+            if len(df) < period: continue
+            
+            df[f'Volume_MA{period}'] = df['Volume'].rolling(window=period).mean()
+
+            if actual_date in df.index:
+                volume = float(df.loc[actual_date, 'Volume'])
+                volume_ma = float(df.loc[actual_date, f'Volume_MA{period}'])
+                
+                if not pd.isna(volume_ma) and volume_ma > 0:
+                    current_surge_rate = (volume / volume_ma) * 100
+                    if current_surge_rate >= surge_rate:
+                        surge_stocks.append({"ticker": ticker, "surge_rate": round(current_surge_rate, 2)})
+
+        sorted_list = sorted(surge_stocks, key=lambda x: x['surge_rate'], reverse=True)
+        return sorted_list[:top_n]
+    except Exception as e:
+        print(f"Error in find_volume_surge_stocks: {type(e).__name__} - {e}")
+    return None
+
+# --- 기능 복원: 이동평균선 돌파 종목 검색 ---
+def find_ma_crossover_stocks(date: str, top_n: int = 5, ma_period: int = 50, percentage_threshold: float = 0.0, market: str | None = None) -> list[dict] | None:
     """이동평균선을 일정 비율 이상 상향 돌파한 종목을 찾습니다."""
     try:
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=ma_period + 10)).strftime('%Y-%m-%d')
@@ -382,7 +445,7 @@ def analyze_intent_with_llm(user_query: str) -> dict:
     -   `find_price_change`: 가격 상승률 또는 하락률이 가장 높은 종목을 찾습니다.
         -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
         -   `number_1` (정수, 선택, 기본값: 5): 반환할 종목의 수.
-        -   `change_type` (문자열, 필수, "increase" 또는 "decrease"): 상승 종목("많이 오른", "상승률 높은") 또는 하락 종목("많이 내린", "하락률 높은")을 찾을지 여부.
+        -   `change_type` (문자열, 필수, "increase" 또는 "decrease"): 상승 종목("많이 오른") 또는 하락 종목("많이 내린")을 찾을지 여부.
         -   `market` (문자열, 선택, "KOSPI" 또는 "KOSDAQ"): 대상 시장.
     -   `find_ma_crossover`: 이동평균선 상향 돌파 종목을 찾습니다.
         -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
@@ -390,26 +453,34 @@ def analyze_intent_with_llm(user_query: str) -> dict:
         -   `number_2` (실수, 선택, 기본값: 0.0): 돌파 시 최소 상승률 (예: 5% 이상 돌파 시 5.0).
         -   `number_3` (정수, 선택, 기본값: 5): 반환할 종목의 수.
         -   `market` (문자열, 선택, "KOSPI" 또는 "KOSDAQ"): 대상 시장.
+    -   `find_rsi_stocks`: RSI가 특정 기준을 충족하는 종목을 찾습니다.
+        -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
+        -   `number_1` (정수, 필수): RSI 기준값 (예: 70).
+        -   `condition` (문자열, 필수, "over" 또는 "under"): 기준값 이상("과매수", "이상") 또는 이하("과매도", "이하")인지 여부.
+        -   `number_2` (정수, 선택, 기본값: 5): 반환할 종목의 수.
+        -   `market` (문자열, 선택, "KOSPI" 또는 "KOSDAQ"): 대상 시장.
+    -   `find_volume_surge`: 평균 거래량 대비 거래량이 급증한 종목을 찾습니다.
+        -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
+        -   `number_1` (정수, 필수): 거래량 이동평균 기간 (예: 20일).
+        -   `number_2` (정수, 필수): 급증 기준 비율 (예: 500%).
+        -   `number_3` (정수, 선택, 기본값: 5): 반환할 종목의 수.
+        -   `market` (문자열, 선택, "KOSPI" 또는 "KOSDAQ"): 대상 시장.
     -   `ambiguous_query`: 질문이 너무 모호하여 실행할 수 없는 경우.
         -   `reason` (문자열, 필수): 무엇이 모호한지 설명합니다.
     -   `unknown`: 의도를 파악할 수 없는 경우.
 
     ## 예시
-    -   질문: "삼성전자 어제 종가 얼마야?"
-        ```json
-        {{ "intent": "get_price", "params": {{ "company_name": "삼성전자", "date": "{(datetime.date.today() - datetime.timedelta(days=1)).strftime('%Y-%m-%d')}" }} }}
-        ```
-    -   질문: "오늘 코스피에서 거래량 제일 많았던 주식 10개 보여줘"
-        ```json
-        {{ "intent": "get_top_volume", "params": {{ "date": "{datetime.date.today().strftime('%Y-%m-%d')}", "number_1": 10, "market": "KOSPI" }} }}
-        ```
-    -   질문: "2025-03-05에 KOSDAQ에서 하락률 높은 종목 5개는?"
-        ```json
-        {{ "intent": "find_price_change", "params": {{ "date": "2025-03-05", "number_1": 5, "change_type": "decrease", "market": "KOSDAQ" }} }}
-        ```
     -   질문: "어제 20일 이동평균선을 돌파한 코스피 주식 3개만 알려줘"
         ```json
         {{ "intent": "find_ma_crossover", "params": {{ "date": "{(datetime.date.today() - datetime.timedelta(days=1)).strftime('%Y-%m-%d')}", "number_1": 20, "number_3": 3, "market": "KOSPI" }} }}
+        ```
+    -   질문: "2025-01-20에 RSI가 70 이상인 과매수 종목을 알려줘"
+        ```json
+        {{ "intent": "find_rsi_stocks", "params": {{ "date": "2025-01-20", "number_1": 70, "condition": "over" }} }}
+        ```
+    -   질문: "2024-08-02에 거래량이 20일 평균 대비 500% 이상 급증한 종목을 알려줘"
+        ```json
+        {{ "intent": "find_volume_surge", "params": {{ "date": "2024-08-02", "number_1": 20, "number_2": 500 }} }}
         ```
     """
     
@@ -550,6 +621,24 @@ async def handle_agent_query(request: Request):
                 date=params['date'],
                 ma_period=int(params.get('number_1', 50)),
                 percentage_threshold=float(params.get('number_2', 0.0)),
+                top_n=int(params.get('number_3', 5)),
+                market=params.get('market')
+            )
+
+        elif intent == "find_rsi_stocks":
+            tool_result = find_rsi_stocks(
+                date=params['date'],
+                rsi_threshold=int(params.get('number_1', 70)),
+                condition=params.get('condition', 'over'),
+                top_n=int(params.get('number_2', 5)),
+                market=params.get('market')
+            )
+
+        elif intent == "find_volume_surge":
+            tool_result = find_volume_surge_stocks(
+                date=params['date'],
+                period=int(params.get('number_1', 20)),
+                surge_rate=int(params.get('number_2', 500)),
                 top_n=int(params.get('number_3', 5)),
                 market=params.get('market')
             )
