@@ -93,7 +93,6 @@ COMPANY_NAME_TO_TICKER = {info['company_name']: ticker for ticker, info in TICKE
 
 
 # --- 2. 데이터 핸들러 (Data Handler) ---
-# --- 캐시 효율 개선 ---
 def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
     """
     효율적인 마스터 캐시를 사용하여 주식 데이터를 가져옵니다.
@@ -104,11 +103,10 @@ def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
     # 마스터 캐시 파일이 있는지 확인
     if os.path.exists(master_cache_file):
         df_master = pd.read_parquet(master_cache_file)
-        if df_master.index.tz is not None:
+        # --- 오류 수정 핵심: 인덱스가 DatetimeIndex인지 먼저 확인 ---
+        if isinstance(df_master.index, pd.DatetimeIndex) and df_master.index.tz is not None:
             df_master.index = df_master.index.tz_localize(None)
         
-        # 요청된 데이터가 캐시 범위 내에 있는지 확인
-        # 캐시가 비어있지 않은 경우에만 날짜 비교
         if not df_master.empty:
             cache_start = df_master.index.min()
             cache_end = df_master.index.max()
@@ -118,21 +116,18 @@ def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
             if cache_start <= req_start and cache_end >= req_end:
                 print(f"Cache hit for {ticker}. Loading from master cache.")
                 return df_master.loc[start_date:end_date]
-        else: # 캐시 파일은 있지만 비어있는 경우 (이전에 다운로드 실패한 종목)
+        else:
              return pd.DataFrame()
 
-
-    # 캐시가 없거나 범위를 벗어나면 전체 데이터 다운로드
     print(f"Cache miss for {ticker}. Downloading full data range to create master cache.")
     try:
-        # 대회 요구사항에 맞춰 2023년부터 현재까지 다운로드
         full_start_date = "2023-01-01"
         full_end_date = datetime.date.today().strftime('%Y-%m-%d')
         df_full = yf.download(ticker, start=full_start_date, end=full_end_date, progress=False)
         
         if df_full.empty or len(df_full.columns) == 0:
             print(f"Warning: No data for {ticker}. Creating empty cache.")
-            pd.DataFrame().to_parquet(master_cache_file) # 빈 파일도 캐싱하여 반복 다운로드 방지
+            pd.DataFrame().to_parquet(master_cache_file)
             return pd.DataFrame()
         
         if df_full.index.tz is not None:
@@ -141,10 +136,8 @@ def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
         if not df_full.index.is_unique:
             df_full = df_full[~df_full.index.duplicated(keep='first')]
 
-        # 마스터 캐시 파일 저장
         df_full.to_parquet(master_cache_file)
         
-        # 요청된 범위의 데이터 반환
         return df_full.loc[start_date:end_date]
     except Exception as e:
         print(f"Error downloading {ticker}: {e}")
@@ -161,7 +154,6 @@ def get_all_tickers_data(start_date: str, end_date: str, market: str | None = No
             if info['market'].upper() == market_upper
         ]
 
-    target_tickers = target_tickers[:100]
     print(f"Fetching data for {len(target_tickers)} tickers" + (f" in {market} market." if market else "."))
 
     for ticker in target_tickers:
@@ -169,6 +161,5 @@ def get_all_tickers_data(start_date: str, end_date: str, market: str | None = No
         if not df.empty:
             all_data[ticker] = df
     return all_data
-
 
 get_all_tickers_data("2023-01-01", "2025-07-23")
