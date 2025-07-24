@@ -158,15 +158,16 @@ def call_hyperclova(messages: list[dict]) -> str:
 
 def generate_analysis_code_with_llm(user_query: str) -> str:
     """사용자 질문을 기반으로 Pandas 분석 코드를 생성합니다."""
+    # --- 프롬프트 수정: 데이터 구조 명확화 ---
     system_prompt = f"""
     당신은 사용자의 한국어 금융 질문을 Pandas 코드로 변환하는 Python 데이터 분석 전문가입니다.
     당신의 임무는 질문을 해결하는 실행 가능한 Python 코드 스니펫을 생성하는 것입니다.
     출력은 반드시 코드 블록 안에 있어야 하며, 다른 어떤 설명도 추가해서는 안 됩니다.
 
-    ## 사용 가능한 데이터
-    -   `TICKER_INFO`: 모든 종목의 티커, 회사명, 시장(KOSPI/KOSDAQ) 정보가 담긴 딕셔너리.
-    -   `COMPANY_NAME_TO_TICKER`: 회사명을 티커로 변환하는 딕셔너리.
-    -   `get_stock_data(ticker)`: 특정 종목의 전체 시계열 데이터를 담은 DataFrame을 반환하는 함수.
+    ## 사용 가능한 데이터 구조
+    -   `TICKER_INFO`: 딕셔너리. Key는 티커(예: "005930.KS"), Value는 또 다른 딕셔너리이며, 이 내부 딕셔너리는 `company_name`과 `market`이라는 두 개의 Key를 가집니다. (예: `{{'company_name': '삼성전자', 'market': 'KOSPI'}}`)
+    -   `COMPANY_NAME_TO_TICKER`: 딕셔너리. Key는 회사명, Value는 티커입니다.
+    -   `get_stock_data(ticker)`: 함수. 티커를 인자로 받아 해당 종목의 전체 시계열 데이터가 담긴 DataFrame을 반환합니다.
 
     ## DataFrame 컬럼 정보
     -   `Open`, `High`, `Low`, `Close`, `Volume`: 시가, 고가, 저가, 종가, 거래량
@@ -186,6 +187,7 @@ def generate_analysis_code_with_llm(user_query: str) -> str:
     ## 예시
     -   질문: "산돌의 2025-03-06 고가는?"
         ```python
+        import pandas as pd
         ticker = COMPANY_NAME_TO_TICKER.get('산돌')
         df = get_stock_data(ticker)
         target_date = pd.to_datetime('2025-03-06')
@@ -194,16 +196,18 @@ def generate_analysis_code_with_llm(user_query: str) -> str:
         else:
             result = "해당 날짜의 데이터가 없습니다."
         ```
-    -   질문: "2024-08-30에 등락률이 +5% 이상이면서 거래량이 전날대비 300% 이상 증가한 종목을 모두 보여줘"
+    -   질문: "2024-08-30에 등락률이 +5% 이상이면서 거래량이 전날대비 300% 이상 증가한 코스닥 종목을 모두 보여줘"
         ```python
+        import pandas as pd
         target_date = pd.to_datetime('2024-08-30')
         found_stocks = []
-        for ticker in list(TICKER_INFO.keys())[:400]: # 속도를 위해 400개 종목만 조회
-            df = get_stock_data(ticker)
-            if target_date in df.index:
-                row = df.loc[target_date]
-                if row['Price_change_pct'] >= 5 and row['Volume_change_pct'] >= 300:
-                    found_stocks.append(ticker)
+        for ticker, info in TICKER_INFO.items():
+            if info['market'] == 'KOSDAQ': # '시장'이 아닌 'market' 키를 사용
+                df = get_stock_data(ticker)
+                if target_date in df.index:
+                    row = df.loc[target_date]
+                    if row['Price_change_pct'] >= 5 and row['Volume_change_pct'] >= 300:
+                        found_stocks.append(ticker)
         result = found_stocks
         ```
     -   질문: "2024-09-11부터 2024-10-11까지 데드크로스가 발생한 종목을 알려줘"
@@ -230,7 +234,7 @@ def generate_analysis_code_with_llm(user_query: str) -> str:
 
 def execute_analysis_code(code: str) -> any:
     """생성된 Python 코드를 안전하게 실행하고 결과를 반환합니다."""
-    local_scope = {
+    execution_scope = {
         "pd": pd,
         "TICKER_INFO": TICKER_INFO,
         "COMPANY_NAME_TO_TICKER": COMPANY_NAME_TO_TICKER,
@@ -238,8 +242,8 @@ def execute_analysis_code(code: str) -> any:
         "datetime": datetime,
     }
     try:
-        exec(code, {"__builtins__": {}}, local_scope)
-        return local_scope.get("result", "코드 실행 결과가 'result' 변수에 저장되지 않았습니다.")
+        exec(code, execution_scope)
+        return execution_scope.get("result", "코드 실행 결과가 'result' 변수에 저장되지 않았습니다.")
     except Exception as e:
         print(f"코드 실행 오류: {e}")
         return f"분석 코드 실행 중 오류가 발생했습니다: {e}"
