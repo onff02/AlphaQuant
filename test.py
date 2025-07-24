@@ -111,7 +111,7 @@ TICKERS, COMPANY_TICKER_MAP = get_krx_market_data()
 # --- 2. 데이터 핸들러 (Data Handler) ---
 def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
     """
-    주식 데이터를 다운로드하고 시간대 정보를 제거하여 표준화합니다.
+    주식 데이터를 다운로드하고 시간대 정보와 중복 인덱스를 제거하여 표준화합니다.
     """
     cache_file = os.path.join(DATA_CACHE_DIR, f"{ticker}_{start_date}_{end_date}.parquet")
     if os.path.exists(cache_file):
@@ -125,8 +125,14 @@ def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
             df = yf.download(ticker, start=start_date, end=end_date, progress=False)
             if df.empty: return pd.DataFrame()
             
+            # 시간대 정보 제거
             if df.index.tz is not None:
                 df.index = df.index.tz_localize(None)
+
+            # 중복 인덱스 제거 (안정성 강화)
+            if not df.index.is_unique:
+                print(f"Warning: Duplicate index found for {ticker}. Keeping first entry.")
+                df = df[~df.index.duplicated(keep='first')]
 
             df.to_parquet(cache_file)
             return df
@@ -185,11 +191,11 @@ def get_price_on_date(ticker: str, date: str) -> dict | None:
         actual_date = _find_actual_trading_day(date, {ticker: df})
         if actual_date is None: return None
         
-        price = df.loc[df.index == actual_date, 'Close'].iloc[0]
-        # --- 오류 수정: JSON 직렬화를 위해 float으로 변환 ---
-        return {"ticker": ticker, "date": actual_date.strftime('%Y-%m-%d'), "close_price": float(price)}
+        # --- 오류 수정: .loc 및 float() 캐스팅으로 스칼라 값 보장 ---
+        price = float(df.loc[actual_date, 'Close'])
+        return {"ticker": ticker, "date": actual_date.strftime('%Y-%m-%d'), "close_price": price}
     except Exception as e:
-        print(f"Error in get_price_on_date: {e}")
+        print(f"Error in get_price_on_date: {type(e).__name__} - {e}")
     return None
 
 def get_top_volume_stocks(date: str, top_n: int = 10) -> list[dict] | None:
@@ -204,8 +210,9 @@ def get_top_volume_stocks(date: str, top_n: int = 10) -> list[dict] | None:
         volume_list = []
         for ticker, df in all_data.items():
             if actual_date in df.index:
-                volume = df.loc[df.index == actual_date, 'Volume'].iloc[0]
-                volume_list.append({"ticker": ticker, "volume": float(volume)})
+                # --- 오류 수정: .loc 및 float() 캐스팅으로 스칼라 값 보장 ---
+                volume = float(df.loc[actual_date, 'Volume'])
+                volume_list.append({"ticker": ticker, "volume": volume})
         
         sorted_list = sorted(volume_list, key=lambda x: x['volume'], reverse=True)
         return sorted_list[:top_n]
@@ -232,8 +239,9 @@ def find_volume_increase_stocks(date: str, percentage_increase: float) -> list[d
             if date_loc > 0:
                 prev_date = df.index[date_loc - 1]
                 
-                today_volume = df.loc[df.index == actual_date, 'Volume'].iloc[0]
-                prev_volume = df.loc[df.index == prev_date, 'Volume'].iloc[0]
+                # --- 오류 수정: .loc 및 float() 캐스팅으로 스칼라 값 보장 ---
+                today_volume = float(df.loc[actual_date, 'Volume'])
+                prev_volume = float(df.loc[prev_date, 'Volume'])
 
                 if prev_volume > 0:
                     increase_ratio = (today_volume / prev_volume) - 1
@@ -241,7 +249,7 @@ def find_volume_increase_stocks(date: str, percentage_increase: float) -> list[d
                         result_stocks.append({"ticker": ticker, "increase_percentage": round(increase_ratio * 100, 2)})
         return result_stocks
     except Exception as e:
-        print(f"Error in find_volume_increase_stocks: {e}")
+        print(f"Error in find_volume_increase_stocks: {type(e).__name__} - {e}")
     return None
 
 def find_ma_crossover_stocks(date: str, ma_period: int = 50, percentage_threshold: float = 10.0) -> list[dict] | None:
@@ -258,28 +266,29 @@ def find_ma_crossover_stocks(date: str, ma_period: int = 50, percentage_threshol
             if len(df) < ma_period: continue
             df[f'MA{ma_period}'] = df['Close'].rolling(window=ma_period).mean()
             
-            if actual_date in df.index and not pd.isna(df.loc[df.index == actual_date, f'MA{ma_period}'].iloc[0]):
-                date_loc = df.index.get_loc(actual_date)
-                if date_loc > 0:
-                    prev_date = df.index[date_loc - 1]
-                    
-                    close_price = df.loc[df.index == actual_date, 'Close'].iloc[0]
-                    ma_price = df.loc[df.index == actual_date, f'MA{ma_period}'].iloc[0]
-                    
-                    prev_close_price = df.loc[df.index == prev_date, 'Close'].iloc[0]
-                    prev_ma_price = df.loc[df.index == prev_date, f'MA{ma_period}'].iloc[0]
+            if actual_date in df.index:
+                # --- 오류 수정: .loc 및 float() 캐스팅으로 스칼라 값 보장 ---
+                ma_price = float(df.loc[actual_date, f'MA{ma_period}'])
 
-                    if close_price > ma_price * (1 + percentage_threshold / 100):
-                        if prev_close_price <= prev_ma_price:
-                             # --- 오류 수정: JSON 직렬화를 위해 float으로 변환 ---
-                             result_stocks.append({
-                                 "ticker": ticker, 
-                                 "close_price": float(close_price), 
-                                 f"ma{ma_period}_price": round(float(ma_price), 2)
-                            })
+                if not pd.isna(ma_price):
+                    date_loc = df.index.get_loc(actual_date)
+                    if date_loc > 0:
+                        prev_date = df.index[date_loc - 1]
+                        
+                        close_price = float(df.loc[actual_date, 'Close'])
+                        prev_close_price = float(df.loc[prev_date, 'Close'])
+                        prev_ma_price = float(df.loc[prev_date, f'MA{ma_period}'])
+
+                        if close_price > ma_price * (1 + percentage_threshold / 100):
+                            if prev_close_price <= prev_ma_price:
+                                 result_stocks.append({
+                                     "ticker": ticker, 
+                                     "close_price": close_price, 
+                                     f"ma{ma_period}_price": round(ma_price, 2)
+                                })
         return result_stocks
     except Exception as e:
-        print(f"Error in find_ma_crossover_stocks: {e}")
+        print(f"Error in find_ma_crossover_stocks: {type(e).__name__} - {e}")
     return None
 
 
