@@ -172,24 +172,24 @@ def generate_analysis_code_with_llm(user_query: str, previous_code: str | None =
     출력은 반드시 코드 블록 안에 있어야 하며, 다른 어떤 설명도 추가해서는 안 됩니다.
 
     ## 사용 가능한 데이터 구조
-    -   `TICKER_INFO`: 딕셔너리. Key는 티커(예: "005930.KS"), Value는 또 다른 딕셔너리이며, 이 내부 딕셔너리는 `company_name`과 `market`이라는 두 개의 Key를 가집니다. (예: `{{'company_name': '삼성전자', 'market': 'KOSPI'}}`)
+    -   `TICKER_INFO`: 딕셔너리. Key는 티커(예: "005930.KS"), Value는 `{{'company_name': '삼성전자', 'market': 'KOSPI'}}` 형식의 딕셔너리입니다.
     -   `COMPANY_NAME_TO_TICKER`: 딕셔너리. Key는 회사명, Value는 티커입니다.
     -   `get_stock_data(ticker)`: 함수. 티커를 인자로 받아 해당 종목의 전체 시계열 데이터가 담긴 DataFrame을 반환합니다.
 
     ## DataFrame 컬럼 정보
-    -   `Open`, `High`, `Low`, `Close`, `Volume`: 시가, 고가, 저가, 종가, 거래량
-    -   `MA5`, `MA20`, `MA60`: 5, 20, 60일 이동평균선
-    -   `RSI`: 14일 상대강도지수
-    -   `BB_upper`, `BB_lower`: 20일 볼린저 밴드 상단, 하단
-    -   `Volume_change_pct`: 전일 대비 거래량 변화율 (%)
-    -   `Price_change_pct`: 전일 대비 종가 등락률 (%)
-    -   `Golden_Cross` (boolean): MA20이 MA60을 상향 돌파한 날은 True
-    -   `Dead_Cross` (boolean): MA20이 MA60을 하향 돌파한 날은 True
+    -   `Open`, `High`, `Low`, `Close`, `Volume`
+    -   `MA5`, `MA20`, `MA60`
+    -   `RSI`
+    -   `BB_upper`, `BB_lower`
+    -   `Volume_change_pct`, `Price_change_pct`
+    -   `Golden_Cross` (boolean), `Dead_Cross` (boolean)
 
-    ## 중요! 코드 작성 모범 사례
-    -   **안전한 날짜 조회**: `df.loc[target_date]`는 오류 가능성이 높습니다. 항상 `rows = df[df.index == target_date]`로 조회하고, `if not rows.empty:`로 확인 후 `row = rows.iloc[0]`로 사용하세요.
-    -   **결측치(NaN) 처리**: `pd.isna(value)`를 사용하여 값이 유효한지 먼저 확인한 후 비교 연산을 수행하세요.
-    -   **반복문 최적화**: 가능한 경우, 반복문 대신 Pandas의 벡터 연산을 사용하세요. 하지만 복잡한 조건 필터링 시에는 반복문이 더 명확하고 안정적일 수 있습니다.
+    ## ★★★ 절대 규칙: 단일 값 추출 방법 ★★★
+    -   특정 날짜의 단일 값을 가져올 때는 반드시 아래 3단계 절차를 따르세요. 이것이 유일하게 안전한 방법입니다.
+    1.  **행 필터링**: `rows = df[df.index == target_date]`
+    2.  **존재 여부 확인**: `if not rows.empty:`
+    3.  **값 추출**: `value = rows['컬럼명'].item()`
+    -   절대로 `df.loc[target_date]`나 `rows.iloc[0]`을 직접 비교 연산에 사용하지 마세요. `The truth value of a Series is ambiguous` 오류의 주된 원인입니다.
 
     ## 규칙
     1.  `import pandas as pd`를 포함한 모든 필수 라이브러리를 import 하세요.
@@ -200,45 +200,31 @@ def generate_analysis_code_with_llm(user_query: str, previous_code: str | None =
 
     ## 자가 수정 가이드
     만약 오류 피드백을 받았다면, 다음을 확인하여 코드를 수정하세요:
-    1.  **Key/Column 이름 오류**: `TICKER_INFO` 딕셔너리의 키는 `company_name`, `market` 입니다. `시장`이나 다른 이름이 아닙니다. DataFrame의 컬럼 이름이 정확한지 다시 확인하세요.
-    2.  **데이터 접근 오류**: `The truth value of a Series is ambiguous` 오류는 보통 `df.loc[date]`를 잘못 사용했을 때 발생합니다. 반드시 '안전한 날짜 조회' 모범 사례를 따르세요.
+    1.  **`The truth value of a Series is ambiguous` 오류**: 이 오류는 100% '절대 규칙'을 따르지 않았기 때문입니다. 코드를 수정하여 반드시 3단계 프로세스를 사용하세요.
+    2.  **Key/Column 이름 오류**: `TICKER_INFO` 딕셔너리의 키는 `company_name`, `market` 입니다. `df`에는 이 정보가 없습니다. 회사 이름이 필요하면 `TICKER_INFO[ticker]['company_name']`으로 찾아야 합니다.
     3.  **데이터 타입 오류**: 날짜는 항상 `pd.to_datetime()`으로 변환하고, 숫자 비교 시 타입이 맞는지 확인하세요.
 
     ## 예시
-    -   질문: "2025-03-05에 볼린저 밴드 하단에 터치한 종목을 알려줘"
+    -   질문: "2025-01-20에 RSI가 70 이상인 과매수 종목을 알려줘"
         ```python
         import pandas as pd
-        target_date = pd.to_datetime('2025-03-05')
-        touched_stocks = []
+        target_date = pd.to_datetime('2025-01-20')
+        overbought_stocks = []
         for ticker in list(TICKER_INFO.keys())[:400]:
             df = get_stock_data(ticker)
             rows = df[df.index == target_date]
             if not rows.empty:
-                row = rows.iloc[0]
-                if not pd.isna(row['Close']) and not pd.isna(row['BB_lower']) and row['Close'] <= row['BB_lower']:
-                    touched_stocks.append(ticker)
-        result = touched_stocks
-        ```
-    -   질문: "2024-09-11부터 2024-10-11까지 데드크로스가 발생한 KOSPI 종목을 알려줘"
-        ```python
-        import pandas as pd
-        start_date = pd.to_datetime('2024-09-11')
-        end_date = pd.to_datetime('2024-10-11')
-        dead_cross_stocks = []
-        tickers_to_check = [t for t, i in TICKER_INFO.items() if i['market'] == 'KOSPI']
-        for ticker in tickers_to_check:
-            df = get_stock_data(ticker)
-            df_period = df.loc[start_date:end_date]
-            if df_period['Dead_Cross'].any():
-                dead_cross_stocks.append(ticker)
-        result = dead_cross_stocks
+                rsi_value = rows['RSI'].item()
+                if not pd.isna(rsi_value) and rsi_value >= 70:
+                    overbought_stocks.append(ticker)
+        result = overbought_stocks
         ```
     """
     
     if previous_code and error_message:
         user_content = f"""
         이전 시도에서 아래 코드를 생성했지만, 다음과 같은 오류가 발생했습니다.
-        오류의 원인을 분석하고, '자가 수정 가이드'와 '모범 사례'를 참고하여 문제를 해결한 올바른 코드를 다시 생성해주세요.
+        오류의 원인을 분석하고, '자가 수정 가이드'와 '절대 규칙'을 참고하여 문제를 해결한 올바른 코드를 다시 생성해주세요.
 
         [기존 질문]
         {user_query}
