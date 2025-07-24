@@ -11,13 +11,9 @@ import yfinance as yf
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse
 import uvicorn
-from dotenv import load_dotenv
 import io
 import re
 import uuid
-
-# .env 파일에서 환경 변수 로드 (API 키 관리를 위해)
-load_dotenv()
 
 # --- 1. 설정 (Configuration) ---
 # 네이버 클라우드 HyperClovaX API 키 및 정보 설정
@@ -111,39 +107,66 @@ COMPANY_NAME_TO_TICKER = {info['company_name']: ticker for ticker, info in TICKE
 
 
 # --- 2. 데이터 핸들러 (Data Handler) ---
+# --- 캐시 효율 개선 ---
 def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
     """
-    주식 데이터를 다운로드하고 시간대 정보와 중복 인덱스를 제거하여 표준화합니다.
+    효율적인 마스터 캐시를 사용하여 주식 데이터를 가져옵니다.
+    요청된 범위가 캐시에 있으면 바로 반환하고, 없으면 전체 데이터를 다운로드하여 캐시를 생성합니다.
     """
-    cache_file = os.path.join(DATA_CACHE_DIR, f"{ticker}_{start_date}_{end_date}.parquet")
-    if os.path.exists(cache_file):
-        df = pd.read_parquet(cache_file)
-        if df.index.tz is not None:
-            df.index = df.index.tz_localize(None)
-        return df
-    else:
-        print(f"Downloading {ticker} data from yfinance.")
-        try:
-            df = yf.download(ticker, start=start_date, end=end_date, progress=False)
-            if df.empty: return pd.DataFrame()
-            
-            if df.index.tz is not None:
-                df.index = df.index.tz_localize(None)
+    master_cache_file = os.path.join(DATA_CACHE_DIR, f"{ticker}_master.parquet")
+    
+    # 마스터 캐시 파일이 있는지 확인
+    if os.path.exists(master_cache_file):
+        df_master = pd.read_parquet(master_cache_file)
+        if df_master.index.tz is not None:
+            df_master.index = df_master.index.tz_localize(None)
+        
+        # 요청된 데이터가 캐시 범위 내에 있는지 확인
+        # 캐시가 비어있지 않은 경우에만 날짜 비교
+        if not df_master.empty:
+            cache_start = df_master.index.min()
+            cache_end = df_master.index.max()
+            req_start = pd.to_datetime(start_date)
+            req_end = pd.to_datetime(end_date)
 
-            if not df.index.is_unique:
-                print(f"Warning: Duplicate index found for {ticker}. Keeping first entry.")
-                df = df[~df.index.duplicated(keep='first')]
+            if cache_start <= req_start and cache_end >= req_end:
+                print(f"Cache hit for {ticker}. Loading from master cache.")
+                return df_master.loc[start_date:end_date]
+        else: # 캐시 파일은 있지만 비어있는 경우 (이전에 다운로드 실패한 종목)
+             return pd.DataFrame()
 
-            df.to_parquet(cache_file)
-            return df
-        except Exception as e:
-            print(f"Error downloading {ticker}: {e}")
+
+    # 캐시가 없거나 범위를 벗어나면 전체 데이터 다운로드
+    print(f"Cache miss for {ticker}. Downloading full data range to create master cache.")
+    try:
+        # 대회 요구사항에 맞춰 2023년부터 현재까지 다운로드
+        full_start_date = "2023-01-01"
+        full_end_date = datetime.date.today().strftime('%Y-%m-%d')
+        df_full = yf.download(ticker, start=full_start_date, end=full_end_date, progress=False)
+        
+        if df_full.empty or len(df_full.columns) == 0:
+            print(f"Warning: No data for {ticker}. Creating empty cache.")
+            pd.DataFrame().to_parquet(master_cache_file) # 빈 파일도 캐싱하여 반복 다운로드 방지
             return pd.DataFrame()
+        
+        if df_full.index.tz is not None:
+            df_full.index = df_full.index.tz_localize(None)
+
+        if not df_full.index.is_unique:
+            df_full = df_full[~df_full.index.duplicated(keep='first')]
+
+        # 마스터 캐시 파일 저장
+        df_full.to_parquet(master_cache_file)
+        
+        # 요청된 범위의 데이터 반환
+        return df_full.loc[start_date:end_date]
+    except Exception as e:
+        print(f"Error downloading {ticker}: {e}")
+        return pd.DataFrame()
 
 def get_all_tickers_data(start_date: str, end_date: str, market: str | None = None) -> dict[str, pd.DataFrame]:
     all_data = {}
     
-    # GENERALIZATION: 시장별 필터링 기능 추가
     target_tickers = list(TICKER_INFO.keys())
     if market:
         market_upper = market.upper()
@@ -152,8 +175,7 @@ def get_all_tickers_data(start_date: str, end_date: str, market: str | None = No
             if info['market'].upper() == market_upper
         ]
 
-    # 정확도와 속도의 균형을 위해 조회 종목 수 제한
-    target_tickers = target_tickers[:400]
+    target_tickers = target_tickers[:100]
     print(f"Fetching data for {len(target_tickers)} tickers" + (f" in {market} market." if market else "."))
 
     for ticker in target_tickers:
@@ -265,7 +287,6 @@ def find_price_change_stocks(date: str, top_n: int = 5, change_type: str = 'incr
         print(f"Error in find_price_change_stocks: {type(e).__name__} - {e}")
     return None
 
-# --- 기능 복원: 이동평균선 돌파 종목 검색 ---
 def find_ma_crossover_stocks(date: str, top_n: int = 5, ma_period: int = 50, percentage_threshold: float = 10.0, market: str | None = None) -> list[dict] | None:
     """이동평균선을 일정 비율 이상 상향 돌파한 종목을 찾습니다."""
     try:
@@ -451,11 +472,6 @@ def generate_final_answer_with_llm(user_query: str, tool_result: any, intent_dat
     ```
 
     이제 "thought"와 "final_answer"를 포함한 JSON을 생성해주세요.
-
-    예제:
-    ```json
-    {{ "thought": "사용자의 질문은 삼성전자의 어제 종가를 묻고 있으며, 시스템은 해당 종목의 종가를 찾았습니다.", "final_answer": "삼성전자의 어제 종가는 75,000원이었습니다." }}
-    ```
     """
 
     messages = [
@@ -465,7 +481,6 @@ def generate_final_answer_with_llm(user_query: str, tool_result: any, intent_dat
 
     try:
         llm_response = call_hyperclova(messages)
-        # --- 오류 수정: JSON 파싱 실패 시 폴백 로직 추가 ---
         try:
             json_match = re.search(r'\{.*\}', llm_response, re.DOTALL)
             if not json_match:
@@ -531,7 +546,6 @@ async def handle_agent_query(request: Request):
                 market=params.get('market')
             )
         
-        # --- 기능 복원: 이동평균선 돌파 처리 로직 ---
         elif intent == "find_ma_crossover":
             tool_result = find_ma_crossover_stocks(
                 date=params['date'],
