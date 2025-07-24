@@ -185,9 +185,9 @@ def get_price_on_date(ticker: str, date: str) -> dict | None:
         actual_date = _find_actual_trading_day(date, {ticker: df})
         if actual_date is None: return None
         
-        # --- 오류 수정: iloc[0]을 사용하여 스칼라 값 보장 ---
         price = df.loc[df.index == actual_date, 'Close'].iloc[0]
-        return {"ticker": ticker, "date": actual_date.strftime('%Y-%m-%d'), "close_price": price}
+        # --- 오류 수정: JSON 직렬화를 위해 float으로 변환 ---
+        return {"ticker": ticker, "date": actual_date.strftime('%Y-%m-%d'), "close_price": float(price)}
     except Exception as e:
         print(f"Error in get_price_on_date: {e}")
     return None
@@ -204,7 +204,6 @@ def get_top_volume_stocks(date: str, top_n: int = 10) -> list[dict] | None:
         volume_list = []
         for ticker, df in all_data.items():
             if actual_date in df.index:
-                # --- 오류 수정: iloc[0]을 사용하여 스칼라 값 보장 ---
                 volume = df.loc[df.index == actual_date, 'Volume'].iloc[0]
                 volume_list.append({"ticker": ticker, "volume": float(volume)})
         
@@ -233,7 +232,6 @@ def find_volume_increase_stocks(date: str, percentage_increase: float) -> list[d
             if date_loc > 0:
                 prev_date = df.index[date_loc - 1]
                 
-                # --- 오류 수정: iloc[0]을 사용하여 스칼라 값 보장 ---
                 today_volume = df.loc[df.index == actual_date, 'Volume'].iloc[0]
                 prev_volume = df.loc[df.index == prev_date, 'Volume'].iloc[0]
 
@@ -265,7 +263,6 @@ def find_ma_crossover_stocks(date: str, ma_period: int = 50, percentage_threshol
                 if date_loc > 0:
                     prev_date = df.index[date_loc - 1]
                     
-                    # --- 오류 수정: iloc[0]을 사용하여 스칼라 값 보장 ---
                     close_price = df.loc[df.index == actual_date, 'Close'].iloc[0]
                     ma_price = df.loc[df.index == actual_date, f'MA{ma_period}'].iloc[0]
                     
@@ -274,7 +271,12 @@ def find_ma_crossover_stocks(date: str, ma_period: int = 50, percentage_threshol
 
                     if close_price > ma_price * (1 + percentage_threshold / 100):
                         if prev_close_price <= prev_ma_price:
-                             result_stocks.append({"ticker": ticker, "close_price": close_price, f"ma{ma_period}_price": round(ma_price, 2)})
+                             # --- 오류 수정: JSON 직렬화를 위해 float으로 변환 ---
+                             result_stocks.append({
+                                 "ticker": ticker, 
+                                 "close_price": float(close_price), 
+                                 f"ma{ma_period}_price": round(float(ma_price), 2)
+                            })
         return result_stocks
     except Exception as e:
         print(f"Error in find_ma_crossover_stocks: {e}")
