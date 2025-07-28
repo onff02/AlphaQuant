@@ -21,7 +21,6 @@ from data_cache import get_krx_market_data, get_all_tickers_data, get_stock_data
 TICKER_INFO = get_krx_market_data()
 COMPANY_NAME_TO_TICKER = {info['company_name']: ticker for ticker, info in TICKER_INFO.items()}
 
-# --- 3. 금융 분석 도구 (Financial Analysis Tools) ---
 
 def _find_actual_trading_day(date_str: str, all_data: dict[str, pd.DataFrame]) -> pd.Timestamp | None:
     """입력된 날짜와 가장 가까운 이전 거래일을 찾습니다."""
@@ -106,6 +105,8 @@ def find_rsi_stocks(date: str, top_n: int = 5, rsi_threshold: int = 70, conditio
 
         actual_date = _find_actual_trading_day(date, all_data)
         if actual_date is None: return []
+
+        print("HERE", start_date, end_date, actual_date)
 
         rsi_stocks = []
         for ticker, df in all_data.items():

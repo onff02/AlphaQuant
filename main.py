@@ -18,6 +18,8 @@ import uuid
 from data_cache import *
 from signal_query import *
 from llm_client import analyze_intent_with_llm, generate_final_answer_with_llm
+import warnings
+warnings.filterwarnings("ignore")
 
 # .env 파일에서 환경 변수 로드 (API 키 관리를 위해)
 load_dotenv()

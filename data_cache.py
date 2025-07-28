@@ -108,40 +108,34 @@ def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
             df_master.index = df_master.index.tz_localize(None)
         
         if not df_master.empty:
-            cache_start = df_master.index.min()
-            cache_end = df_master.index.max()
-            req_start = pd.to_datetime(start_date)
-            req_end = pd.to_datetime(end_date)
-
-            if cache_start <= req_start and cache_end >= req_end:
-                return df_master.loc[start_date:end_date]
+            return df_master.loc[start_date:end_date]
         else:
              return pd.DataFrame()
+    else:
+        print(f"Cache miss for {ticker}. Downloading full data range.")
+        try:
+            # 데이터 부족 방지를 위해 항상 충분한 기간 다운로드
+            full_start_date = "2023-01-01"
+            full_end_date = (datetime.date.today() + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
+            df_full = yf.download(ticker, start=full_start_date, end=full_end_date, progress=False)
+            print(df_full.head())
+            
+            if df_full.empty or len(df_full.columns) == 0:
+                pd.DataFrame().to_parquet(master_cache_file)
+                return pd.DataFrame()
+            
+            if df_full.index.tz is not None:
+                df_full.index = df_full.index.tz_localize(None)
 
-    print(f"Cache miss for {ticker}. Downloading full data range.")
-    try:
-        # 데이터 부족 방지를 위해 항상 충분한 기간 다운로드
-        full_start_date = "2023-01-01"
-        full_end_date = (datetime.date.today() + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
-        df_full = yf.download(ticker, start=full_start_date, end=full_end_date, progress=False)
-        print(df_full.head())
-        
-        if df_full.empty or len(df_full.columns) == 0:
-            pd.DataFrame().to_parquet(master_cache_file)
+            if not df_full.index.is_unique:
+                df_full = df_full[~df_full.index.duplicated(keep='first')]
+
+            df_full.to_parquet(master_cache_file)
+            
+            return df_full.loc[start_date:end_date]
+        except Exception as e:
+            print(f"Error downloading {ticker}: {e}")
             return pd.DataFrame()
-        
-        if df_full.index.tz is not None:
-            df_full.index = df_full.index.tz_localize(None)
-
-        if not df_full.index.is_unique:
-            df_full = df_full[~df_full.index.duplicated(keep='first')]
-
-        df_full.to_parquet(master_cache_file)
-        
-        return df_full.loc[start_date:end_date]
-    except Exception as e:
-        print(f"Error downloading {ticker}: {e}")
-        return pd.DataFrame()
 
 def get_all_tickers_data(start_date: str, end_date: str, market: str | None = None) -> dict[str, pd.DataFrame]:
     all_data = {}
