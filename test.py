@@ -516,13 +516,13 @@ def call_hyperclova(messages: list[dict]) -> str:
         "model": MODEL_ID,
         "messages": messages,
         "maxTokens": 1024,
-        "temperature": 0.01,
+        "temperature": 0.1,
         "topP": 0.8,
-        "includeAiFilters": True,
-        "seed": 0
+        "includeAiFilters": False,
+        "requestId": str(uuid.uuid4())
     }
     
-    api_url = f"{HYPERCLOVA_API_BASE_URL}"
+    api_url = f"{HYPERCLOVA_API_BASE_URL}/{MODEL_ID}"
 
     try:
         response = requests.post(api_url, headers=headers, json=payload, timeout=90)
