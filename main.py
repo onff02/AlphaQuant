@@ -18,6 +18,7 @@ import uuid
 from data_cache import *
 from signal_query import *
 from conditional_query import *
+from single_query import *
 from llm_client import analyze_intent_with_llm, generate_final_answer_with_llm
 import warnings
 warnings.filterwarnings("ignore")
@@ -165,7 +166,72 @@ async def handle_agent_query(request: Request):
                 date=params['date'],
                 market=params.get('market')
             )
+        elif intent == "get_stock_price":
+            tool_result = get_stock_price(
+                ticker=COMPANY_NAME_TO_TICKER[params["company_name"]],
+                date=params["date"],
+                price_type=params["price_type"].lower()      # open / close / high / low
+            )
 
+        elif intent == "get_stock_change_rate":
+            tool_result = get_stock_change_rate(
+                ticker=COMPANY_NAME_TO_TICKER[params["company_name"]],
+                date=params["date"]
+            )
+
+        elif intent == "get_market_index":
+            # index_name 예: "KOSPI", "KOSDAQ"
+            index_symbol = "^KS11" if params["index_name"].upper() == "KOSPI" else "^KQ11"
+            tool_result = get_market_index(
+                index_symbol=index_symbol,
+                date=params["date"]
+            )
+
+        elif intent == "get_transaction_amount":
+            tool_result = get_transaction_amount(
+                date=params["date"],
+                market=params.get("market")      # None이면 전체
+            )
+
+        elif intent == "get_traded_stock_count":
+            tool_result = get_traded_stock_count(
+                date=params["date"],
+                market=params.get("market")   # "KOSPI" 또는 "KOSDAQ"
+            )
+
+        elif intent == "get_rising_stock_count":
+            tool_result = get_rising_stock_count(
+                date=params["date"],
+                market=params.get("market")
+            )
+
+        elif intent == "get_falling_stock_count":
+            tool_result = get_falling_stock_count(
+                date=params["date"],
+                market=params.get("market")
+            )
+
+        elif intent == "get_top_n_by_change":
+            tool_result = get_top_n_by_change(
+                date=params["date"],
+                change_type=params.get("change_type", "rise"),   # "rise" 또는 "fall"
+                n=int(params.get("number_1", 10)),                # TOP-N 값
+                market=params.get("market")                       # KOSPI/KOSDAQ 선택적 필터
+            )
+
+        elif intent == "get_top_n_by_volume":
+            tool_result = get_top_n_by_volume(
+                date=params["date"],
+                n=int(params.get("number_1", 10))
+            )
+
+        elif intent == "get_top_n_by_price":
+            tool_result = get_top_n_by_price(
+                date=params["date"],
+                n=int(params.get("number_1", 10)),
+                market=params.get("market")      # KOSPI/KOSDAQ
+            )
+            
         elif intent == "ambiguous_query":
             reason = params.get('reason', "질문이 모호합니다.")
             final_answer = f"질문을 더 명확하게 해주시겠어요? ({reason})"

@@ -111,6 +111,40 @@ def analyze_intent_with_llm(user_query: str) -> dict:
    -   `find_increase_and_volume`: 상승 마감하면서 거래량도 증가한 종목을 찾습니다.
        -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
        -   `market` (문자열, 선택): 대상 시장.
+    - `get_stock_price`: 특정 날짜의 시가·종가·고가·저가 중 하나 조회  
+        - `company_name` (문자열, 필수)  예: "삼성전자"  
+        - `date`         (문자열, 필수, YYYY-MM-DD)  
+        - `price_type`   (문자열, 필수, `"open"|"close"|"high"|"low"`)
+    - `get_stock_change_rate`: 특정 날짜의 종목 등락률(전일 대비 %) 조회  
+        - `company_name` (문자열, 필수)  
+        - `date`         (문자열, 필수)
+    - `get_market_index`: KOSPI·KOSDAQ 등 시장 지수 값 조회  
+        - `index_name`   (문자열, 필수, `"KOSPI"|"KOSDAQ"`)  
+        - `date`         (문자열, 필수)
+    - `get_transaction_amount`: 전체 또는 특정 시장의 일일 거래대금 합계 조회  
+        - `date`   (문자열, 필수)  
+        - `market` (문자열, 선택, `"KOSPI"|"KOSDAQ"` 미지정 시 전체)
+    - `get_traded_stock_count`: 특정 날짜에 거래된 종목 수 조회  
+        - `date` (문자열, 필수)
+        - `market` (문자열, 선택, `"KOSPI"|"KOSDAQ"` 미지정 시 전체)
+    - `get_rising_stock_count`: 특정 날짜에 상승 마감한 종목 수 조회  
+        - `date` (문자열, 필수)
+        - `market` (문자열, 선택, `"KOSPI"|"KOSDAQ"` 미지정 시 전체)
+    - `get_falling_stock_count`: 특정 날짜에 하락 마감한 종목 수 조회  
+        - `date` (문자열, 필수)
+        - `market` (문자열, 선택, `"KOSPI"|"KOSDAQ"` 미지정 시 전체)
+    - `get_top_n_by_change`: 상승률 또는 하락률 TOP-N 종목 랭킹  
+        - `date`         (문자열, 필수, YYYY-MM-DD)  
+        - `change_type`  (문자열, 필수, `"rise"|"fall"`)  
+        - `number_1`     (정수, 선택, 상위 N값·기본 10)  
+        - `market`       (문자열, 선택, `"KOSPI"|"KOSDAQ"`)
+    - `get_top_n_by_volume`: 거래량 TOP-N 종목 랭킹  
+        - `date`     (문자열, 필수)  
+        - `number_1` (정수, 선택, 상위 N값·기본 10)
+    - `get_top_n_by_price`: 종가 기준 가격 TOP-N(가장 비싼 종목) 랭킹  
+        - `date`     (문자열, 필수)  
+        - `number_1` (정수, 선택, 상위 N값·기본 10)
+        - `market`   (문자열, 선택, `"KOSPI"|"KOSDAQ"`)
     - `ambiguous_query`: 질문이 모호할 경우.
         - `reason` (문자열, 필수)
     - `unknown`: 의도를 파악할 수 없는 경우.
