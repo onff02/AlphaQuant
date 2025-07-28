@@ -1,0 +1,205 @@
+# main.py
+# 필요한 라이브러리를 설치합니다.
+# pip install "fastapi[all]" uvicorn yfinance pandas scikit-learn pyarrow requests python-dotenv
+
+import os
+import datetime
+import json
+import requests
+import pandas as pd
+import yfinance as yf
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.responses import JSONResponse
+import uvicorn
+from dotenv import load_dotenv
+import io
+import re
+import uuid
+from data_cache import *
+
+# .env 파일에서 환경 변수 로드 (API 키 관리를 위해)
+load_dotenv()
+
+# --- 1. 설정 (Configuration) ---
+# 네이버 클라우드 HyperClovaX API 키 및 정보 설정
+NCP_CLOVA_API_KEY = "nv-2a1068829344404c819642f6fd066503N1Mj"
+# 사용자 제공 코드를 기반으로 API URL 및 모델 ID 수정
+HYPERCLOVA_API_BASE_URL = "https://clovastudio.stream.ntruss.com/testapp/v3/chat-completions"
+MODEL_ID = "HCX-005" 
+
+# --- 4. LLM 핸들러 (LLM Handler) ---
+def call_hyperclova(messages: list[dict]) -> str:
+    # ... (기존 코드와 동일)
+    headers = {
+        'Authorization': f'Bearer {NCP_CLOVA_API_KEY}',
+        'Content-Type': 'application/json; charset=utf-8',
+    }
+    
+    payload = {
+        "model": MODEL_ID,
+        "messages": messages,
+        "maxTokens": 1024,
+        "temperature": 0.1,
+        "topP": 0.8,
+        "includeAiFilters": False,
+        "requestId": str(uuid.uuid4())
+    }
+    
+    api_url = f"{HYPERCLOVA_API_BASE_URL}/{MODEL_ID}"
+
+    try:
+        response = requests.post(api_url, headers=headers, json=payload, timeout=90)
+        response.raise_for_status()
+        return response.json()["result"]["message"]["content"].strip()
+    except requests.exceptions.RequestException as e:
+        print(f"HyperClova API Error: {e}")
+        if e.response is not None:
+            print(f"Response body: {e.response.text}")
+        raise HTTPException(status_code=503, detail="LLM 서비스 호출에 실패했습니다.")
+
+
+def analyze_intent_with_llm(user_query: str) -> dict:
+    """[업데이트됨] LLM을 사용하여 사용자의 의도와 파라미터를 분석"""
+    
+    system_prompt = f"""
+    당신은 사용자의 한국어 질문을 기계가 실행할 수 있는 구조화된 JSON 형식으로 변환하는 금융 분석 전문가입니다.
+    당신의 출력은 반드시 단일 JSON 객체여야 하며, 다른 어떤 설명도 추가해서는 안 됩니다.
+
+    ## 당신의 임무
+    1. 사용자의 질문을 분석하여 `intent`(의도)를 결정하세요.
+    2. 해당 의도에 필요한 모든 `params`(파라미터)를 추출하세요.
+
+    ## 오늘 날짜: {datetime.date.today().strftime('%Y-%m-%d')}
+
+    ## 의도 및 파라미터 (Intent and Parameters)
+
+    - `get_price`: 특정 날짜의 주식 종가를 조회합니다.
+        - `company_name` (문자열, 필수), `date` (문자열, YYYY-MM-DD, 필수)
+    - `find_price_change`: 가격 등락률이 높은 종목을 찾습니다.
+        - `date` (문자열, 필수), `change_type` (문자열, 필수, "increase"|"decrease"), `number_1` (정수, 선택, 종목수), `number_2` (실수, 선택, 최소등락률%), `market` (문자열, 선택)
+    - `find_ma_crossover`: 이동평균선(MA)을 **상향 돌파**한 종목을 찾습니다.
+        - `date` (문자열, 필수), `number_1` (정수, 필수, MA기간), `number_2` (실수, 선택, 최소돌파율%), `number_3` (정수, 선택, 종목수), `market` (문자열, 선택)
+    - `find_rsi_stocks`: RSI가 특정 기준을 충족하는 종목을 찾습니다.
+        - `date` (문자열, 필수), `condition` (문자열, 필수, "over"|"under"), `number_1` (정수, 필수, RSI값), `number_2` (정수, 선택, 종목수), `market` (문자열, 선택)
+    - `find_volume_surge`: 평균 거래량 대비 거래량이 급증한 종목을 찾습니다.
+        - `date` (문자열, 필수), `number_1` (정수, 필수, 평균기간), `number_2` (정수, 필수, 급증비율%), `number_3` (정수, 선택, 종목수), `market` (문자열, 선택)
+    - `find_stocks_above_ma`: 종가가 특정 이동평균선 **위에 있거나 특정 % 이상 높은** 종목을 찾습니다.
+        - `date` (문자열, 필수), `number_1` (정수, 필수, MA기간), `number_2` (정수, 선택, 종목수), `number_3` (실수, 선택, 최소이격도%), `market` (문자열, 선택)
+    - `find_ma_cross_signal`: 특정일에 골든크로스 또는 데드크로스 발생 종목을 찾습니다.
+        - `date` (문자열, 필수), `cross_type` (문자열, 필수, "golden"|"dead"), `number_1` (정수, 필수, 단기MA), `number_2` (정수, 필수, 장기MA), `number_3` (정수, 선택, 종목수), `market` (문자열, 선택)
+    - `find_bollinger_band_touch`: 볼린저 밴드 상단/하단에 터치한 종목을 찾습니다.
+        - `date` (문자열, 필수), `band` (문자열, 필수, "upper"|"lower"), `number_1` (정수, 선택, 종목수), `market` (문자열, 선택)
+    - `count_cross_signal_period`: 특정 기간 동안 한 종목의 크로스 발생 횟수를 셉니다.
+        - `company_name` (문자열, 필수), `start_date` (문자열, 필수), `end_date` (문자열, 필수), `cross_type` (문자열, 필수, "golden"|"dead"), `number_1` (정수, 선택, 단기MA), `number_2` (정수, 선택, 장기MA)
+    - `ambiguous_query`: 질문이 모호할 경우.
+        - `reason` (문자열, 필수)
+    - `unknown`: 의도를 파악할 수 없는 경우.
+
+    ## 예시
+    - 질문: "2024-10-02에 종가가 5일 이동평균보다 10% 이상 높은 종목을 알려줘"
+      ```json
+      {{ "intent": "find_stocks_above_ma", "params": {{ "date": "2024-10-02", "number_1": 5, "number_3": 10.0 }} }}
+      ```
+    - 질문: "2025-06-24에 볼린저 밴드 상단에 터치한 종목을 알려줘"
+      ```json
+      {{ "intent": "find_bollinger_band_touch", "params": {{ "date": "2025-06-24", "band": "upper" }} }}
+      ```
+    - 질문: "씨유메디칼에서 2024-06-01부터 2025-06-30까지 데드크로스가 몇번 발생했어?"
+      ```json
+      {{ "intent": "count_cross_signal_period", "params": {{ "company_name": "씨유메디칼", "start_date": "2024-06-01", "end_date": "2025-06-30", "cross_type": "dead" }} }}
+      ```
+    - 질문: "2024-09-12에 거래량이 20일 평균 대비 500% 이상 급증한 종목을 알려줘"
+      ```json
+      {{ "intent": "find_volume_surge", "params": {{ "date": "2024-09-12", "number_1": 20, "number_2": 500 }} }}
+      ```
+    """
+    
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": f"질문: {user_query}"}
+    ]
+    
+    try:
+        llm_response = call_hyperclova(messages)
+        json_match = re.search(r'\{.*\}', llm_response, re.DOTALL)
+        if not json_match:
+            raise ValueError("LLM response does not contain a valid JSON object.")
+        
+        intent_data = json.loads(json_match.group())
+        return intent_data
+    except (json.JSONDecodeError, ValueError) as e:
+        print(f"LLM response parsing error: {e}\nResponse content: {llm_response}")
+        return {"intent": "unknown", "params": {}}
+    except HTTPException as e:
+        raise e
+
+
+def generate_final_answer_with_llm(user_query: str, tool_result: any, intent_data: dict) -> str:
+    # ... (기존 코드와 동일)
+    if tool_result is None or (isinstance(tool_result, list) and not tool_result):
+        return "요청하신 조건에 맞는 종목을 찾지 못했거나 데이터를 가져오는 데 실패했습니다."
+
+    ticker_company_map = {ticker: info['company_name'] for ticker, info in TICKER_INFO.items()}
+    
+    processed_result = tool_result
+    if isinstance(tool_result, list):
+        processed_result = [
+            {**item, 'company_name': ticker_company_map.get(item.get('ticker'), item.get('ticker'))}
+            for item in tool_result
+        ]
+    elif isinstance(tool_result, dict) and 'ticker' in tool_result:
+        tool_result['company_name'] = ticker_company_map.get(tool_result['ticker'], tool_result['ticker'])
+        processed_result = tool_result
+
+
+    system_prompt = """
+    당신은 친절하고 유용한 금융 AI 비서입니다. 당신의 목표는 제공된 데이터에만 근거하여 정확하고 이해하기 쉬운 답변을 한국어로 제공하는 것입니다.
+
+    다음 단계를 따르세요:
+    1.  **분석**: 사용자의 원본 질문과 시스템이 찾은 데이터를 살펴보세요.
+    2.  **생각**: 데이터가 질문에 어떻게 답하는지 한 문장으로 간략하게 설명하세요. 이것은 당신의 내부적인 사고 과정입니다.
+    3.  **답변**: 사용자를 위해 최종적이고, 정중하며, 명확한 답변을 한국어로 작성하세요. 최종 답변에 당신의 사고 과정을 포함하지 마세요. 특히 `ticker` 같은 내부 식별자는 답변에 노출하지 말고 `company_name`을 사용하세요. 숫자 데이터는 적절히 포맷팅해주세요 (예: 12345.67 -> 12,345.67).
+
+    당신의 출력은 "thought"와 "final_answer"라는 두 개의 키를 가진 JSON 객체여야 합니다.
+    """
+    
+    user_prompt = f"""
+    ## 사용자의 원본 질문
+    "{user_query}"
+
+    ## 시스템이 찾은 데이터
+    ```json
+    {json.dumps(processed_result, ensure_ascii=False, indent=2)}
+    ```
+
+    이제 "thought"와 "final_answer"를 포함한 JSON을 생성해주세요.
+    """
+
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt}
+    ]
+
+    try:
+        llm_response = call_hyperclova(messages)
+        try:
+            json_match = re.search(r'\{.*\}', llm_response, re.DOTALL)
+            if not json_match:
+                print("LLM did not return a JSON object. Using the full response as the answer.")
+                return llm_response
+
+            response_data = json.loads(json_match.group())
+            print(f"LLM Thought: {response_data.get('thought')}")
+            final_answer = response_data.get("final_answer")
+
+            if not final_answer:
+                 print("JSON is valid but 'final_answer' key is missing. Using the full response.")
+                 return llm_response
+            
+            return final_answer
+        except (json.JSONDecodeError, ValueError) as e:
+            print(f"Could not parse LLM response as JSON ({e}). Treating the entire response as the final answer.")
+            return llm_response
+
+    except HTTPException:
+        return "답변을 생성하는 데 실패했습니다. 잠시 후 다시 시도해주세요."
