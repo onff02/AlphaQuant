@@ -162,5 +162,5 @@ def get_all_tickers_data(start_date: str, end_date: str, market: str | None = No
             all_data[ticker] = df
     return all_data
 
-get_all_tickers_data("2023-01-01", "2026-01-02")
-
+if __name__ == "__main__":
+    get_all_tickers_data("2023-01-01", "2026-01-02")
