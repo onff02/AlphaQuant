@@ -130,6 +130,41 @@ async def handle_agent_query(request: Request):
             else:
                  return JSONResponse(content={'answer': f"'{company_name}'에 해당하는 종목을 찾을 수 없습니다."})
 
+        elif intent == "find_daily_change":
+            tool_result = find_stocks_by_daily_change(
+                date=params['date'],
+                change_type=params.get('change_type'),
+                market=params.get('market')
+            )
+
+        elif intent == "find_price_range":
+            tool_result = find_stocks_by_price_range(
+                date=params['date'],
+                min_price=int(params['number_1']),
+                max_price=int(params.get('number_2')) if params.get('number_2') else None,
+                market=params.get('market')
+            )
+            
+        elif intent == "find_volume_surge_vs_yesterday":
+            tool_result = find_stocks_by_volume_surge_vs_yesterday(
+                date=params['date'],
+                threshold_percent=float(params.get('number_1', 200.0)),
+                market=params.get('market')
+            )
+
+        elif intent == "find_absolute_volume":
+            tool_result = find_stocks_by_absolute_volume(
+                date=params['date'],
+                min_volume=int(params['number_1']),
+                market=params.get('market')
+            )
+
+        elif intent == "find_increase_and_volume":
+            tool_result = find_stocks_by_increase_and_volume(
+                date=params['date'],
+                market=params.get('market')
+            )
+
         elif intent == "ambiguous_query":
             reason = params.get('reason', "질문이 모호합니다.")
             final_answer = f"질문을 더 명확하게 해주시겠어요? ({reason})"

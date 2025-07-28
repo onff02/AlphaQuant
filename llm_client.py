@@ -91,6 +91,26 @@ def analyze_intent_with_llm(user_query: str) -> dict:
         - `date` (문자열, 필수), `band` (문자열, 필수, "upper"|"lower"), `number_1` (정수, 선택, 종목수), `market` (문자열, 선택)
     - `count_cross_signal_period`: 특정 기간 동안 한 종목의 크로스 발생 횟수를 셉니다.
         - `company_name` (문자열, 필수), `start_date` (문자열, 필수), `end_date` (문자열, 필수), `cross_type` (문자열, 필수, "golden"|"dead"), `number_1` (정수, 선택, 단기MA), `number_2` (정수, 선택, 장기MA)
+       -   `find_daily_change`: 특정일에 상승 또는 하락 마감한 종목을 찾습니다.
+       -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
+       -   `change_type` (문자열, 필수, "increase" 또는 "decrease"): 상승 또는 하락.
+       -   `market` (문자열, 선택): 대상 시장.
+   -   `find_price_range`: 특정일에 주어진 가격 범위에 속하는 종목을 찾습니다.
+       -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
+       -   `number_1` (정수, 필수): 최소 가격.
+       -   `number_2` (정수, 선택): 최대 가격.
+       -   `market` (문자열, 선택): 대상 시장.
+   -   `find_volume_surge_vs_yesterday`: 전일 대비 거래량이 폭증한 종목을 찾습니다.
+       -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
+       -   `number_1` (실수, 필수): 급증 기준 백분율 (예: 200%면 200).
+       -   `market` (문자열, 선택): 대상 시장.
+   -   `find_absolute_volume`: 특정 거래량 이상 거래된 종목을 찾습니다.
+       -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
+       -   `number_1` (정수, 필수): 최소 거래량.
+       -   `market` (문자열, 선택): 대상 시장.
+   -   `find_increase_and_volume`: 상승 마감하면서 거래량도 증가한 종목을 찾습니다.
+       -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
+       -   `market` (문자열, 선택): 대상 시장.
     - `ambiguous_query`: 질문이 모호할 경우.
         - `reason` (문자열, 필수)
     - `unknown`: 의도를 파악할 수 없는 경우.
@@ -112,6 +132,30 @@ def analyze_intent_with_llm(user_query: str) -> dict:
       ```json
       {{ "intent": "find_volume_surge", "params": {{ "date": "2024-09-12", "number_1": 20, "number_2": 500 }} }}
       ```
+   - 질문: "오늘 상승 마감한 코스피 주식 알려줘"
+     ```json
+     {{ "intent": "find_daily_change", "params": {{ "date": "{datetime.date.today().strftime('%Y-%m-%d')}", "change_type": "increase", "market": "KOSPI" }} }}
+     ```
+   - 질문: "어제 10만원 이상인 고가주들만 보여줘"
+     ```json
+     {{ "intent": "find_price_range", "params": {{ "date": "{(datetime.date.today() - datetime.timedelta(days=1)).strftime('%Y-%m-%d')}", "number_1": 100000 }} }}
+     ```
+   - 질문: "2025년 7월 28일에 3만원에서 10만원 사이 가격인 주식 찾아줘"
+     ```json
+     {{ "intent": "find_price_range", "params": {{ "date": "2025-07-28", "number_1": 30000, "number_2": 100000 }} }}
+     ```
+   - 질문: "오늘 전날보다 거래량이 300% 이상 터진 주식 있어?"
+     ```json
+     {{ "intent": "find_volume_surge_vs_yesterday", "params": {{ "date": "{datetime.date.today().strftime('%Y-%m-%d')}", "number_1": 300.0 }} }}
+     ```
+   - 질문: "어제 거래량이 1000만주 이상이었던 종목은?"
+     ```json
+     {{ "intent": "find_absolute_volume", "params": {{ "date": "{(datetime.date.today() - datetime.timedelta(days=1)).strftime('%Y-%m-%d')}", "number_1": 10000000 }} }}
+     ```
+   - 질문: "오늘 주가도 오르고 거래량도 늘어난 종목 목록 줘"
+     ```json
+     {{ "intent": "find_increase_and_volume", "params": {{ "date": "{datetime.date.today().strftime('%Y-%m-%d')}" }} }}
+     ```
     """
     
     messages = [
