@@ -24,7 +24,7 @@ load_dotenv()
 NCP_CLOVA_API_KEY = "nv-2a1068829344404c819642f6fd066503N1Mj"
 # 사용자 제공 코드를 기반으로 API URL 및 모델 ID 수정
 HYPERCLOVA_API_BASE_URL = "https://clovastudio.stream.ntruss.com/testapp/v3/chat-completions"
-MODEL_ID = "HCX-005" # 사용자가 수정한 모델 ID 유지
+MODEL_ID = "HCX-005" 
 
 
 # 데이터 캐싱을 위한 디렉토리
@@ -79,7 +79,6 @@ def get_krx_market_data():
             axis=1
         )
         
-        # GENERALIZATION: Ticker 정보를 더 구조적으로 관리
         ticker_info = {
             row['yfinance_ticker']: {
                 'company_name': row['종목명'],
@@ -87,7 +86,6 @@ def get_krx_market_data():
             } for _, row in df_market.iterrows()
         }
 
-        # 캐시 파일 저장
         with open(ticker_info_cache_file, 'w', encoding='utf-8') as f:
             json.dump(ticker_info, f, ensure_ascii=False, indent=2)
 
@@ -100,10 +98,7 @@ def get_krx_market_data():
         return {
             "005930.KS": {"company_name": "삼성전자", "market": "KOSPI"},
             "000660.KS": {"company_name": "SK하이닉스", "market": "KOSPI"},
-            "035420.KS": {"company_name": "NAVER", "market": "KOSPI"},
-            "035720.KS": {"company_name": "카카오", "market": "KOSPI"},
-            "005380.KS": {"company_name": "현대차", "market": "KOSPI"},
-            "051910.KS": {"company_name": "LG화학", "market": "KOSPI"}
+            "175160.KQ": {"company_name": "씨유메디칼", "market": "KOSDAQ"},
         }
 
 TICKER_INFO = get_krx_market_data()
@@ -135,8 +130,9 @@ def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
 
     print(f"Cache miss for {ticker}. Downloading full data range.")
     try:
+        # 데이터 부족 방지를 위해 항상 충분한 기간 다운로드
         full_start_date = "2023-01-01"
-        full_end_date = datetime.date.today().strftime('%Y-%m-%d')
+        full_end_date = (datetime.date.today() + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
         df_full = yf.download(ticker, start=full_start_date, end=full_end_date, progress=False)
         
         if df_full.empty or len(df_full.columns) == 0:
@@ -166,8 +162,7 @@ def get_all_tickers_data(start_date: str, end_date: str, market: str | None = No
             ticker for ticker, info in TICKER_INFO.items() 
             if info['market'].upper() == market_upper
         ]
-
-    target_tickers = target_tickers[:100]
+    
     print(f"Fetching data for {len(target_tickers)} tickers" + (f" in {market} market." if market else "."))
 
     for ticker in target_tickers:
@@ -181,21 +176,17 @@ def get_all_tickers_data(start_date: str, end_date: str, market: str | None = No
 
 def _find_actual_trading_day(date_str: str, all_data: dict[str, pd.DataFrame]) -> pd.Timestamp | None:
     """입력된 날짜와 가장 가까운 이전 거래일을 찾습니다."""
-    if not all_data:
-        return None
+    if not all_data: return None
     
     trading_days_set = set()
     for df in all_data.values():
         if isinstance(df.index, pd.DatetimeIndex):
             trading_days_set.update(df.index)
     
-    if not trading_days_set:
-        return None
+    if not trading_days_set: return None
 
     all_trading_days = pd.DatetimeIndex(list(trading_days_set)).sort_values()
-
     target_date = pd.to_datetime(date_str).tz_localize(None)
-    
     actual_date = all_trading_days.asof(target_date)
     
     if pd.isna(actual_date):
@@ -207,8 +198,8 @@ def _find_actual_trading_day(date_str: str, all_data: dict[str, pd.DataFrame]) -
         
     return actual_date
 
-
 def get_price_on_date(ticker: str, date: str) -> dict | None:
+    # ... (기존 코드와 동일)
     try:
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=7)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
@@ -224,29 +215,8 @@ def get_price_on_date(ticker: str, date: str) -> dict | None:
         print(f"Error in get_price_on_date: {type(e).__name__} - {e}")
     return None
 
-def get_top_volume_stocks(date: str, top_n: int = 10, market: str | None = None) -> list[dict] | None:
-    try:
-        start_date = (pd.to_datetime(date) - pd.Timedelta(days=7)).strftime('%Y-%m-%d')
-        end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
-        all_data = get_all_tickers_data(start_date, end_date, market)
-        
-        actual_date = _find_actual_trading_day(date, all_data)
-        if actual_date is None: return []
-
-        volume_list = []
-        for ticker, df in all_data.items():
-            if actual_date in df.index:
-                volume = float(df.loc[actual_date, 'Volume'])
-                volume_list.append({"ticker": ticker, "volume": volume})
-        
-        sorted_list = sorted(volume_list, key=lambda x: x['volume'], reverse=True)
-        return sorted_list[:top_n]
-    except Exception as e:
-        print(f"Error in get_top_volume_stocks: {type(e).__name__} - {e}")
-        return None
-
-def find_price_change_stocks(date: str, top_n: int = 5, change_type: str = 'increase', market: str | None = None) -> list[dict] | None:
-    """전일 대비 가격 상승률 또는 하락률이 높은 상위 N개 종목을 찾습니다."""
+def find_price_change_stocks(date: str, top_n: int = 5, change_type: str = 'increase', percentage_threshold: float = 0.0, market: str | None = None) -> list[dict] | None:
+    # ... (기존 코드와 동일)
     try:
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=10)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
@@ -257,20 +227,21 @@ def find_price_change_stocks(date: str, top_n: int = 5, change_type: str = 'incr
 
         change_list = []
         for ticker, df in all_data.items():
-            if len(df) < 2: continue
+            if len(df) < 2 or actual_date not in df.index: continue
             
-            if actual_date not in df.index: continue
             date_loc = df.index.get_loc(actual_date)
-
             if date_loc > 0:
                 prev_date = df.index[date_loc - 1]
-                
                 today_price = float(df.loc[actual_date, 'Close'])
                 prev_price = float(df.loc[prev_date, 'Close'])
 
                 if prev_price > 0:
                     change_rate = ((today_price / prev_price) - 1) * 100
-                    change_list.append({"ticker": ticker, "change_rate": round(change_rate, 2)})
+                    
+                    if change_type == 'increase' and change_rate >= percentage_threshold:
+                        change_list.append({"ticker": ticker, "change_rate": round(change_rate, 2)})
+                    elif change_type == 'decrease' and change_rate <= -abs(percentage_threshold):
+                         change_list.append({"ticker": ticker, "change_rate": round(change_rate, 2)})
 
         reverse_sort = True if change_type == 'increase' else False
         sorted_list = sorted(change_list, key=lambda x: x['change_rate'], reverse=reverse_sort)
@@ -278,12 +249,11 @@ def find_price_change_stocks(date: str, top_n: int = 5, change_type: str = 'incr
         return sorted_list[:top_n]
     except Exception as e:
         print(f"Error in find_price_change_stocks: {type(e).__name__} - {e}")
-    return None
+        return None
 
 def find_rsi_stocks(date: str, top_n: int = 5, rsi_threshold: int = 70, condition: str = 'over', market: str | None = None) -> list[dict] | None:
-    """RSI가 특정 값 이상(과매수)이거나 이하(과매도)인 종목을 찾습니다."""
+    # ... (기존 코드와 동일)
     try:
-        # RSI 계산을 위해 최소 15일 데이터 필요
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=30)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
         all_data = get_all_tickers_data(start_date, end_date, market)
@@ -315,10 +285,10 @@ def find_rsi_stocks(date: str, top_n: int = 5, rsi_threshold: int = 70, conditio
         return sorted_list[:top_n]
     except Exception as e:
         print(f"Error in find_rsi_stocks: {type(e).__name__} - {e}")
-    return None
+        return None
 
 def find_volume_surge_stocks(date: str, top_n: int = 5, period: int = 20, surge_rate: int = 500, market: str | None = None) -> list[dict] | None:
-    """평균 거래량 대비 거래량이 급증한 종목을 찾습니다."""
+    # ... (기존 코드와 동일)
     try:
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=period + 10)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
@@ -340,17 +310,55 @@ def find_volume_surge_stocks(date: str, top_n: int = 5, period: int = 20, surge_
                 if not pd.isna(volume_ma) and volume_ma > 0:
                     current_surge_rate = (volume / volume_ma) * 100
                     if current_surge_rate >= surge_rate:
-                        surge_stocks.append({"ticker": ticker, "surge_rate": round(current_surge_rate, 2)})
+                        surge_stocks.append({"ticker": ticker, "surge_rate": round(current_surge_rate, 2), "volume": int(volume)})
 
         sorted_list = sorted(surge_stocks, key=lambda x: x['surge_rate'], reverse=True)
         return sorted_list[:top_n]
     except Exception as e:
         print(f"Error in find_volume_surge_stocks: {type(e).__name__} - {e}")
-    return None
+        return None
 
-# --- 기능 복원: 이동평균선 돌파 종목 검색 ---
 def find_ma_crossover_stocks(date: str, top_n: int = 5, ma_period: int = 50, percentage_threshold: float = 0.0, market: str | None = None) -> list[dict] | None:
-    """이동평균선을 일정 비율 이상 상향 돌파한 종목을 찾습니다."""
+    # ... (기존 코드와 동일)
+    try:
+        start_date = (pd.to_datetime(date) - pd.Timedelta(days=ma_period + 10)).strftime('%Y-%m-%d')
+        end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
+        all_data = get_all_tickers_data(start_date, end_date, market)
+
+        actual_date = _find_actual_trading_day(date, all_data)
+        if actual_date is None: return []
+
+        result_stocks = []
+        for ticker, df in all_data.items():
+            if len(df) < ma_period + 1: continue
+            df[f'MA{ma_period}'] = df['Close'].rolling(window=ma_period).mean()
+            
+            if actual_date in df.index:
+                date_loc = df.index.get_loc(actual_date)
+                if date_loc > 0:
+                    prev_date = df.index[date_loc - 1]
+                    
+                    close_price = float(df.loc[actual_date, 'Close'])
+                    ma_price = float(df.loc[actual_date, f'MA{ma_period}'])
+                    prev_close_price = float(df.loc[prev_date, 'Close'])
+                    prev_ma_price = float(df.loc[prev_date, f'MA{ma_period}'])
+
+                    if not pd.isna(ma_price) and not pd.isna(prev_ma_price):
+                        # 조건: 오늘 종가가 MA 위에 있고, 어제 종가는 MA 아래 혹은 같았음
+                        if close_price > ma_price * (1 + percentage_threshold / 100) and prev_close_price <= prev_ma_price:
+                                result_stocks.append({
+                                    "ticker": ticker, 
+                                    "close_price": close_price, 
+                                    f"ma{ma_period}_price": round(ma_price, 2)
+                                })
+        return result_stocks[:top_n]
+    except Exception as e:
+        print(f"Error in find_ma_crossover_stocks: {type(e).__name__} - {e}")
+        return None
+
+# --- [개선됨] 이동평균선 위에 있는 종목 (이격도 조건 추가) ---
+def find_stocks_above_ma(date: str, ma_period: int, top_n: int = 10, percentage_above: float = 0.0, market: str | None = None) -> list[dict] | None:
+    """[개선됨] 종가가 특정 이동평균선보다 특정 % 이상 위에 있는 종목을 찾습니다."""
     try:
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=ma_period + 10)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
@@ -363,35 +371,142 @@ def find_ma_crossover_stocks(date: str, top_n: int = 5, ma_period: int = 50, per
         for ticker, df in all_data.items():
             if len(df) < ma_period: continue
             df[f'MA{ma_period}'] = df['Close'].rolling(window=ma_period).mean()
-            
+
             if actual_date in df.index:
+                close_price = float(df.loc[actual_date, 'Close'])
                 ma_price = float(df.loc[actual_date, f'MA{ma_period}'])
+                
+                # [수정] 이격도(%) 조건 추가
+                if not pd.isna(ma_price) and close_price >= ma_price * (1 + percentage_above / 100):
+                    result_stocks.append({
+                        "ticker": ticker,
+                        "close_price": close_price,
+                        f"ma{ma_period}_price": round(ma_price, 2),
+                        "percentage_above": round((close_price / ma_price - 1) * 100, 2)
+                    })
+        
+        # 이격도 높은 순으로 정렬
+        sorted_list = sorted(result_stocks, key=lambda x: x['percentage_above'], reverse=True)
+        return sorted_list[:top_n]
+    except Exception as e:
+        print(f"Error in find_stocks_above_ma: {type(e).__name__} - {e}")
+        return None
 
-                if not pd.isna(ma_price):
-                    date_loc = df.index.get_loc(actual_date)
-                    if date_loc > 0:
-                        prev_date = df.index[date_loc - 1]
-                        
-                        close_price = float(df.loc[actual_date, 'Close'])
-                        prev_close_price = float(df.loc[prev_date, 'Close'])
-                        prev_ma_price = float(df.loc[prev_date, f'MA{ma_period}'])
+def find_ma_cross_signal(date: str, short_ma: int, long_ma: int, cross_type: str, top_n: int = 5, market: str | None = None) -> list[dict] | None:
+    # ... (기존 코드와 동일)
+    try:
+        # 충분한 데이터 확보 (장기 이평선 기준)
+        start_date = (pd.to_datetime(date) - pd.Timedelta(days=long_ma + 10)).strftime('%Y-%m-%d')
+        end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
+        all_data = get_all_tickers_data(start_date, end_date, market)
 
-                        if close_price > ma_price * (1 + percentage_threshold / 100):
-                            if prev_close_price <= prev_ma_price:
-                                 result_stocks.append({
-                                     "ticker": ticker, 
-                                     "close_price": close_price, 
-                                     f"ma{ma_period}_price": round(ma_price, 2)
-                                })
+        actual_date = _find_actual_trading_day(date, all_data)
+        if actual_date is None: return []
+
+        result_stocks = []
+        for ticker, df in all_data.items():
+            if len(df) < long_ma + 1: continue
+
+            df[f'MA{short_ma}'] = df['Close'].rolling(window=short_ma).mean()
+            df[f'MA{long_ma}'] = df['Close'].rolling(window=long_ma).mean()
+
+            if actual_date in df.index:
+                date_loc = df.index.get_loc(actual_date)
+                if date_loc > 0:
+                    prev_date = df.index[date_loc - 1]
+
+                    # 오늘과 어제의 단기/장기 MA 값 추출
+                    short_ma_today = df.loc[actual_date, f'MA{short_ma}']
+                    long_ma_today = df.loc[actual_date, f'MA{long_ma}']
+                    short_ma_prev = df.loc[prev_date, f'MA{short_ma}']
+                    long_ma_prev = df.loc[prev_date, f'MA{long_ma}']
+
+                    if pd.isna(short_ma_today) or pd.isna(long_ma_today) or pd.isna(short_ma_prev) or pd.isna(long_ma_prev):
+                        continue
+
+                    # 크로스 조건 확인
+                    if cross_type == 'golden' and short_ma_today > long_ma_today and short_ma_prev <= long_ma_prev:
+                        result_stocks.append({"ticker": ticker, "signal": "golden_cross", "date": actual_date.strftime('%Y-%m-%d')})
+                    elif cross_type == 'dead' and short_ma_today < long_ma_today and short_ma_prev >= long_ma_prev:
+                        result_stocks.append({"ticker": ticker, "signal": "dead_cross", "date": actual_date.strftime('%Y-%m-%d')})
+        
         return result_stocks[:top_n]
     except Exception as e:
-        print(f"Error in find_ma_crossover_stocks: {type(e).__name__} - {e}")
-    return None
+        print(f"Error in find_ma_cross_signal: {type(e).__name__} - {e}")
+        return None
+
+# --- [신규] 볼린저 밴드 터치 종목 검색 ---
+def find_bollinger_band_touch_stocks(date: str, top_n: int = 10, band: str = 'upper', window: int = 20, std: int = 2, market: str | None = None) -> list[dict] | None:
+    """볼린저 밴드 상단 또는 하단에 '고가' 또는 '저가'가 터치한 종목을 찾습니다."""
+    try:
+        start_date = (pd.to_datetime(date) - pd.Timedelta(days=window + 10)).strftime('%Y-%m-%d')
+        end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
+        all_data = get_all_tickers_data(start_date, end_date, market)
+
+        actual_date = _find_actual_trading_day(date, all_data)
+        if actual_date is None: return []
+
+        result_stocks = []
+        for ticker, df in all_data.items():
+            if len(df) < window: continue
+            
+            df['MA20'] = df['Close'].rolling(window=window).mean()
+            df['STD20'] = df['Close'].rolling(window=window).std()
+            df['UpperBand'] = df['MA20'] + (df['STD20'] * std)
+            df['LowerBand'] = df['MA20'] - (df['STD20'] * std)
+
+            if actual_date in df.index:
+                high_price = float(df.loc[actual_date, 'High'])
+                low_price = float(df.loc[actual_date, 'Low'])
+                upper_band = float(df.loc[actual_date, 'UpperBand'])
+                lower_band = float(df.loc[actual_date, 'LowerBand'])
+
+                if not pd.isna(upper_band) and band == 'upper' and high_price >= upper_band:
+                    result_stocks.append({"ticker": ticker, "high_price": high_price, "upper_band": round(upper_band, 2)})
+                elif not pd.isna(lower_band) and band == 'lower' and low_price <= lower_band:
+                    result_stocks.append({"ticker": ticker, "low_price": low_price, "lower_band": round(lower_band, 2)})
+        
+        return result_stocks[:top_n]
+    except Exception as e:
+        print(f"Error in find_bollinger_band_touch_stocks: {type(e).__name__} - {e}")
+        return None
+
+# --- [신규] 기간 내 크로스 발생 횟수 카운트 ---
+def count_cross_signal_period(ticker: str, start_date: str, end_date: str, cross_type: str, short_ma: int = 5, long_ma: int = 20) -> dict | None:
+    """특정 기간 동안 한 종목의 골든크로스 또는 데드크로스 발생 횟수를 셉니다."""
+    try:
+        df = get_stock_data(ticker, start_date, end_date)
+        if df.empty or len(df) < long_ma + 1:
+            return {"ticker": ticker, "count": 0, "reason": "Not enough data"}
+
+        df[f'MA{short_ma}'] = df['Close'].rolling(window=short_ma).mean()
+        df[f'MA{long_ma}'] = df['Close'].rolling(window=long_ma).mean()
+        
+        # 이전 날짜의 MA 값을 현재 행에 추가
+        df[f'Prev_MA{short_ma}'] = df[f'MA{short_ma}'].shift(1)
+        df[f'Prev_MA{long_ma}'] = df[f'MA{long_ma}'].shift(1)
+
+        count = 0
+        dates = []
+        if cross_type == 'golden':
+            cross_events = df[(df[f'MA{short_ma}'] > df[f'MA{long_ma}']) & (df[f'Prev_MA{short_ma}'] <= df[f'Prev_MA{long_ma}'])]
+        elif cross_type == 'dead':
+            cross_events = df[(df[f'MA{short_ma}'] < df[f'MA{long_ma}']) & (df[f'Prev_MA{short_ma}'] >= df[f'Prev_MA{long_ma}'])]
+        else:
+            return None
+        
+        count = len(cross_events)
+        dates = [d.strftime('%Y-%m-%d') for d in cross_events.index]
+
+        return {"ticker": ticker, "cross_type": cross_type, "count": count, "dates": dates}
+    except Exception as e:
+        print(f"Error in count_cross_signal_period: {type(e).__name__} - {e}")
+        return None
 
 
 # --- 4. LLM 핸들러 (LLM Handler) ---
 def call_hyperclova(messages: list[dict]) -> str:
-    """HyperClovaX Chat Completion API를 호출하는 함수"""
+    # ... (기존 코드와 동일)
     headers = {
         'Authorization': f'Bearer {NCP_CLOVA_API_KEY}',
         'Content-Type': 'application/json; charset=utf-8',
@@ -401,13 +516,13 @@ def call_hyperclova(messages: list[dict]) -> str:
         "model": MODEL_ID,
         "messages": messages,
         "maxTokens": 1024,
-        "temperature": 0.1,
+        "temperature": 0.01,
         "topP": 0.8,
-        "includeAiFilters": False,
-        "requestId": str(uuid.uuid4())
+        "includeAiFilters": True,
+        "seed": 0
     }
     
-    api_url = f"{HYPERCLOVA_API_BASE_URL}/{MODEL_ID}"
+    api_url = f"{HYPERCLOVA_API_BASE_URL}"
 
     try:
         response = requests.post(api_url, headers=headers, json=payload, timeout=90)
@@ -421,67 +536,59 @@ def call_hyperclova(messages: list[dict]) -> str:
 
 
 def analyze_intent_with_llm(user_query: str) -> dict:
-    """LLM을 사용하여 사용자의 의도와 파라미터를 분석"""
+    """[업데이트됨] LLM을 사용하여 사용자의 의도와 파라미터를 분석"""
     
     system_prompt = f"""
     당신은 사용자의 한국어 질문을 기계가 실행할 수 있는 구조화된 JSON 형식으로 변환하는 금융 분석 전문가입니다.
     당신의 출력은 반드시 단일 JSON 객체여야 하며, 다른 어떤 설명도 추가해서는 안 됩니다.
 
     ## 당신의 임무
-    1.  사용자의 질문을 분석하여 `intent`(의도)를 결정하세요.
-    2.  해당 의도에 필요한 모든 `params`(파라미터)를 추출하세요.
-    3.  질문이 모호할 경우, 의도를 `ambiguous_query`로 설정하고 그 이유를 설명하세요.
+    1. 사용자의 질문을 분석하여 `intent`(의도)를 결정하세요.
+    2. 해당 의도에 필요한 모든 `params`(파라미터)를 추출하세요.
 
     ## 오늘 날짜: {datetime.date.today().strftime('%Y-%m-%d')}
 
-    ## 의도 및 파라미터
-    -   `get_price`: 특정 날짜의 주식 종가를 조회합니다.
-        -   `company_name` (문자열, 필수): 회사 이름.
-        -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
-    -   `get_top_volume`: 특정 날짜의 거래량 상위 N개 종목을 조회합니다.
-        -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
-        -   `number_1` (정수, 선택, 기본값: 10): 반환할 종목의 수.
-        -   `market` (문자열, 선택, "KOSPI" 또는 "KOSDAQ"): 대상 시장.
-    -   `find_price_change`: 가격 상승률 또는 하락률이 가장 높은 종목을 찾습니다.
-        -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
-        -   `number_1` (정수, 선택, 기본값: 5): 반환할 종목의 수.
-        -   `change_type` (문자열, 필수, "increase" 또는 "decrease"): 상승 종목("많이 오른") 또는 하락 종목("많이 내린")을 찾을지 여부.
-        -   `market` (문자열, 선택, "KOSPI" 또는 "KOSDAQ"): 대상 시장.
-    -   `find_ma_crossover`: 이동평균선 상향 돌파 종목을 찾습니다.
-        -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
-        -   `number_1` (정수, 필수): 이동평균선 기간 (예: 20, 60, 120).
-        -   `number_2` (실수, 선택, 기본값: 0.0): 돌파 시 최소 상승률 (예: 5% 이상 돌파 시 5.0).
-        -   `number_3` (정수, 선택, 기본값: 5): 반환할 종목의 수.
-        -   `market` (문자열, 선택, "KOSPI" 또는 "KOSDAQ"): 대상 시장.
-    -   `find_rsi_stocks`: RSI가 특정 기준을 충족하는 종목을 찾습니다.
-        -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
-        -   `number_1` (정수, 필수): RSI 기준값 (예: 70).
-        -   `condition` (문자열, 필수, "over" 또는 "under"): 기준값 이상("과매수", "이상") 또는 이하("과매도", "이하")인지 여부.
-        -   `number_2` (정수, 선택, 기본값: 5): 반환할 종목의 수.
-        -   `market` (문자열, 선택, "KOSPI" 또는 "KOSDAQ"): 대상 시장.
-    -   `find_volume_surge`: 평균 거래량 대비 거래량이 급증한 종목을 찾습니다.
-        -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
-        -   `number_1` (정수, 필수): 거래량 이동평균 기간 (예: 20일).
-        -   `number_2` (정수, 필수): 급증 기준 비율 (예: 500%).
-        -   `number_3` (정수, 선택, 기본값: 5): 반환할 종목의 수.
-        -   `market` (문자열, 선택, "KOSPI" 또는 "KOSDAQ"): 대상 시장.
-    -   `ambiguous_query`: 질문이 너무 모호하여 실행할 수 없는 경우.
-        -   `reason` (문자열, 필수): 무엇이 모호한지 설명합니다.
-    -   `unknown`: 의도를 파악할 수 없는 경우.
+    ## 의도 및 파라미터 (Intent and Parameters)
+
+    - `get_price`: 특정 날짜의 주식 종가를 조회합니다.
+        - `company_name` (문자열, 필수), `date` (문자열, YYYY-MM-DD, 필수)
+    - `find_price_change`: 가격 등락률이 높은 종목을 찾습니다.
+        - `date` (문자열, 필수), `change_type` (문자열, 필수, "increase"|"decrease"), `number_1` (정수, 선택, 종목수), `number_2` (실수, 선택, 최소등락률%), `market` (문자열, 선택)
+    - `find_ma_crossover`: 이동평균선(MA)을 **상향 돌파**한 종목을 찾습니다.
+        - `date` (문자열, 필수), `number_1` (정수, 필수, MA기간), `number_2` (실수, 선택, 최소돌파율%), `number_3` (정수, 선택, 종목수), `market` (문자열, 선택)
+    - `find_rsi_stocks`: RSI가 특정 기준을 충족하는 종목을 찾습니다.
+        - `date` (문자열, 필수), `condition` (문자열, 필수, "over"|"under"), `number_1` (정수, 필수, RSI값), `number_2` (정수, 선택, 종목수), `market` (문자열, 선택)
+    - `find_volume_surge`: 평균 거래량 대비 거래량이 급증한 종목을 찾습니다.
+        - `date` (문자열, 필수), `number_1` (정수, 필수, 평균기간), `number_2` (정수, 필수, 급증비율%), `number_3` (정수, 선택, 종목수), `market` (문자열, 선택)
+    - `find_stocks_above_ma`: 종가가 특정 이동평균선 **위에 있거나 특정 % 이상 높은** 종목을 찾습니다.
+        - `date` (문자열, 필수), `number_1` (정수, 필수, MA기간), `number_2` (정수, 선택, 종목수), `number_3` (실수, 선택, 최소이격도%), `market` (문자열, 선택)
+    - `find_ma_cross_signal`: 특정일에 골든크로스 또는 데드크로스 발생 종목을 찾습니다.
+        - `date` (문자열, 필수), `cross_type` (문자열, 필수, "golden"|"dead"), `number_1` (정수, 필수, 단기MA), `number_2` (정수, 필수, 장기MA), `number_3` (정수, 선택, 종목수), `market` (문자열, 선택)
+    - `find_bollinger_band_touch`: 볼린저 밴드 상단/하단에 터치한 종목을 찾습니다.
+        - `date` (문자열, 필수), `band` (문자열, 필수, "upper"|"lower"), `number_1` (정수, 선택, 종목수), `market` (문자열, 선택)
+    - `count_cross_signal_period`: 특정 기간 동안 한 종목의 크로스 발생 횟수를 셉니다.
+        - `company_name` (문자열, 필수), `start_date` (문자열, 필수), `end_date` (문자열, 필수), `cross_type` (문자열, 필수, "golden"|"dead"), `number_1` (정수, 선택, 단기MA), `number_2` (정수, 선택, 장기MA)
+    - `ambiguous_query`: 질문이 모호할 경우.
+        - `reason` (문자열, 필수)
+    - `unknown`: 의도를 파악할 수 없는 경우.
 
     ## 예시
-    -   질문: "어제 20일 이동평균선을 돌파한 코스피 주식 3개만 알려줘"
-        ```json
-        {{ "intent": "find_ma_crossover", "params": {{ "date": "{(datetime.date.today() - datetime.timedelta(days=1)).strftime('%Y-%m-%d')}", "number_1": 20, "number_3": 3, "market": "KOSPI" }} }}
-        ```
-    -   질문: "2025-01-20에 RSI가 70 이상인 과매수 종목을 알려줘"
-        ```json
-        {{ "intent": "find_rsi_stocks", "params": {{ "date": "2025-01-20", "number_1": 70, "condition": "over" }} }}
-        ```
-    -   질문: "2024-08-02에 거래량이 20일 평균 대비 500% 이상 급증한 종목을 알려줘"
-        ```json
-        {{ "intent": "find_volume_surge", "params": {{ "date": "2024-08-02", "number_1": 20, "number_2": 500 }} }}
-        ```
+    - 질문: "2024-10-02에 종가가 5일 이동평균보다 10% 이상 높은 종목을 알려줘"
+      ```json
+      {{ "intent": "find_stocks_above_ma", "params": {{ "date": "2024-10-02", "number_1": 5, "number_3": 10.0 }} }}
+      ```
+    - 질문: "2025-06-24에 볼린저 밴드 상단에 터치한 종목을 알려줘"
+      ```json
+      {{ "intent": "find_bollinger_band_touch", "params": {{ "date": "2025-06-24", "band": "upper" }} }}
+      ```
+    - 질문: "씨유메디칼에서 2024-06-01부터 2025-06-30까지 데드크로스가 몇번 발생했어?"
+      ```json
+      {{ "intent": "count_cross_signal_period", "params": {{ "company_name": "씨유메디칼", "start_date": "2024-06-01", "end_date": "2025-06-30", "cross_type": "dead" }} }}
+      ```
+    - 질문: "2024-09-12에 거래량이 20일 평균 대비 500% 이상 급증한 종목을 알려줘"
+      ```json
+      {{ "intent": "find_volume_surge", "params": {{ "date": "2024-09-12", "number_1": 20, "number_2": 500 }} }}
+      ```
     """
     
     messages = [
@@ -505,8 +612,7 @@ def analyze_intent_with_llm(user_query: str) -> dict:
 
 
 def generate_final_answer_with_llm(user_query: str, tool_result: any, intent_data: dict) -> str:
-    """Tool 실행 결과를 바탕으로 최종 답변 생성"""
-
+    # ... (기존 코드와 동일)
     if tool_result is None or (isinstance(tool_result, list) and not tool_result):
         return "요청하신 조건에 맞는 종목을 찾지 못했거나 데이터를 가져오는 데 실패했습니다."
 
@@ -519,7 +625,9 @@ def generate_final_answer_with_llm(user_query: str, tool_result: any, intent_dat
             for item in tool_result
         ]
     elif isinstance(tool_result, dict) and 'ticker' in tool_result:
-        processed_result['company_name'] = ticker_company_map.get(tool_result['ticker'], tool_result['ticker'])
+        tool_result['company_name'] = ticker_company_map.get(tool_result['ticker'], tool_result['ticker'])
+        processed_result = tool_result
+
 
     system_prompt = """
     당신은 친절하고 유용한 금융 AI 비서입니다. 당신의 목표는 제공된 데이터에만 근거하여 정확하고 이해하기 쉬운 답변을 한국어로 제공하는 것입니다.
@@ -527,7 +635,7 @@ def generate_final_answer_with_llm(user_query: str, tool_result: any, intent_dat
     다음 단계를 따르세요:
     1.  **분석**: 사용자의 원본 질문과 시스템이 찾은 데이터를 살펴보세요.
     2.  **생각**: 데이터가 질문에 어떻게 답하는지 한 문장으로 간략하게 설명하세요. 이것은 당신의 내부적인 사고 과정입니다.
-    3.  **답변**: 사용자를 위해 최종적이고, 정중하며, 명확한 답변을 한국어로 작성하세요. 최종 답변에 당신의 사고 과정을 포함하지 마세요.
+    3.  **답변**: 사용자를 위해 최종적이고, 정중하며, 명확한 답변을 한국어로 작성하세요. 최종 답변에 당신의 사고 과정을 포함하지 마세요. 특히 `ticker` 같은 내부 식별자는 답변에 노출하지 말고 `company_name`을 사용하세요. 숫자 데이터는 적절히 포맷팅해주세요 (예: 12345.67 -> 12,345.67).
 
     당신의 출력은 "thought"와 "final_answer"라는 두 개의 키를 가진 JSON 객체여야 합니다.
     """
@@ -579,7 +687,7 @@ app = FastAPI()
 
 @app.get("/agent")
 async def handle_agent_query(request: Request):
-    """대회 평가를 위한 메인 API 엔드포인트."""
+    """[업데이트됨] 대회 평가를 위한 메인 API 엔드포인트."""
     user_query = request.query_params.get('question')
     if not user_query:
         raise HTTPException(status_code=400, detail="'question' 파라미터가 필요합니다.")
@@ -601,18 +709,12 @@ async def handle_agent_query(request: Request):
             else:
                 return JSONResponse(content={'answer': f"'{company_name}'에 해당하는 종목을 찾을 수 없습니다."})
 
-        elif intent == "get_top_volume":
-            tool_result = get_top_volume_stocks(
-                date=params['date'], 
-                top_n=int(params.get('number_1', 10)),
-                market=params.get('market')
-            )
-        
         elif intent == "find_price_change":
             tool_result = find_price_change_stocks(
                 date=params['date'],
                 top_n=int(params.get('number_1', 5)),
                 change_type=params.get('change_type', 'increase'),
+                percentage_threshold=float(params.get('number_2', 0.0)),
                 market=params.get('market')
             )
         
@@ -642,10 +744,54 @@ async def handle_agent_query(request: Request):
                 top_n=int(params.get('number_3', 5)),
                 market=params.get('market')
             )
+        
+        elif intent == "find_stocks_above_ma":
+            tool_result = find_stocks_above_ma(
+                date=params['date'],
+                ma_period=int(params['number_1']),
+                top_n=int(params.get('number_2', 10)),
+                percentage_above=float(params.get('number_3', 0.0)), # 개선된 파라미터
+                market=params.get('market')
+            )
+        
+        elif intent == "find_ma_cross_signal":
+            tool_result = find_ma_cross_signal(
+                date=params['date'],
+                short_ma=int(params['number_1']),
+                long_ma=int(params['number_2']),
+                cross_type=params['cross_type'],
+                top_n=int(params.get('number_3', 5)),
+                market=params.get('market')
+            )
+        
+        # --- 신규 도구 실행 로직 추가 ---
+        elif intent == "find_bollinger_band_touch":
+            tool_result = find_bollinger_band_touch_stocks(
+                date=params['date'],
+                band=params.get('band', 'upper'),
+                top_n=int(params.get('number_1', 10)),
+                market=params.get('market')
+            )
+            
+        elif intent == "count_cross_signal_period":
+            company_name = params.get("company_name")
+            if company_name and company_name in COMPANY_NAME_TO_TICKER:
+                ticker = COMPANY_NAME_TO_TICKER[company_name]
+                tool_result = count_cross_signal_period(
+                    ticker=ticker,
+                    start_date=params['start_date'],
+                    end_date=params['end_date'],
+                    cross_type=params['cross_type'],
+                    short_ma=int(params.get('number_1', 5)),
+                    long_ma=int(params.get('number_2', 20))
+                )
+            else:
+                 return JSONResponse(content={'answer': f"'{company_name}'에 해당하는 종목을 찾을 수 없습니다."})
+        # --- -------------------- ---
 
         elif intent == "ambiguous_query":
             reason = params.get('reason', "질문이 모호합니다.")
-            final_answer = f"질문을 더 명확하게 해주시겠어요? 예를 들어, '최근' 대신 '최근 1주일'과 같이 구체적인 기간을 명시해주시면 좋습니다. ({reason})"
+            final_answer = f"질문을 더 명확하게 해주시겠어요? ({reason})"
             return JSONResponse(content={'answer': final_answer})
 
         else: # unknown
@@ -661,6 +807,8 @@ async def handle_agent_query(request: Request):
     except HTTPException as e:
         raise e
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         print(f"Internal Server Error: {e}")
         raise HTTPException(status_code=500, detail=f"서버 내부 오류 발생: {e}")
 
@@ -668,4 +816,6 @@ async def handle_agent_query(request: Request):
 # --- 서버 실행 ---
 if __name__ == "__main__":
     print("FastAPI 서버를 시작합니다. http://127.0.0.1:8000/docs 에서 API 문서를 확인하세요.")
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    if NCP_CLOVA_API_KEY == "YOUR_API_KEY_HERE":
+        print("\n[경고] HyperClovaX API 키가 설정되지 않았습니다. `NCP_CLOVA_API_KEY` 환경 변수를 설정하거나 코드 내에서 직접 수정해주세요.\n")
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
