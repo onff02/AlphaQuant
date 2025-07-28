@@ -264,10 +264,15 @@ def find_rsi_stocks(date: str, top_n: int = 5, rsi_threshold: int = 70, conditio
         rsi_stocks = []
         for ticker, df in all_data.items():
             if len(df) < 15: continue
-            
+
             delta = df['Close'].diff(1)
-            gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
-            loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+            
+            # --- 올바른 RSI 계산 로직 ---
+            # 지수이동평균(EMA)을 사용하여 평균 상승분과 하락분을 계산합니다.
+            # Wilder의 RSI 계산법과 일치시키기 위해 adjust=False를 사용합니다.
+            gain = delta.where(delta > 0, 0).ewm(alpha=1/14, adjust=False).mean()
+            loss = -delta.where(delta < 0, 0).ewm(alpha=1/14, adjust=False).mean()
+            # ---------------------------
             rs = gain / loss
             df['RSI'] = 100 - (100 / (1 + rs))
 

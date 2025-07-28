@@ -1,12 +1,20 @@
+# main.py
+# 필요한 라이브러리를 설치합니다.
+# pip install "fastapi[all]" uvicorn yfinance pandas scikit-learn pyarrow requests python-dotenv
+
 import os
-import json
 import datetime
+import json
+import requests
 import pandas as pd
 import yfinance as yf
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.responses import JSONResponse
+import uvicorn
+from dotenv import load_dotenv
 import io
-import requests
-import time
-import concurrent.futures
+import re
+import uuid
 
 
 # 데이터 캐싱을 위한 디렉토리
@@ -55,13 +63,12 @@ def get_krx_market_data():
         df_kospi['market'] = 'KOSPI'
         df_kosdaq['market'] = 'KOSDAQ'
         df_market = pd.concat([df_kospi, df_kosdaq]).reset_index(drop=True)
-        
+
         df_market['yfinance_ticker'] = df_market.apply(
             lambda row: f"{str(row['종목코드']).zfill(6)}.{'KS' if row['market'] == 'KOSPI' else 'KQ'}",
             axis=1
         )
-        
-        # GENERALIZATION: Ticker 정보를 더 구조적으로 관리
+
         ticker_info = {
             row['yfinance_ticker']: {
                 'company_name': row['종목명'],
@@ -69,7 +76,6 @@ def get_krx_market_data():
             } for _, row in df_market.iterrows()
         }
 
-        # 캐시 파일 저장
         with open(ticker_info_cache_file, 'w', encoding='utf-8') as f:
             json.dump(ticker_info, f, ensure_ascii=False, indent=2)
 
@@ -82,10 +88,7 @@ def get_krx_market_data():
         return {
             "005930.KS": {"company_name": "삼성전자", "market": "KOSPI"},
             "000660.KS": {"company_name": "SK하이닉스", "market": "KOSPI"},
-            "035420.KS": {"company_name": "NAVER", "market": "KOSPI"},
-            "035720.KS": {"company_name": "카카오", "market": "KOSPI"},
-            "005380.KS": {"company_name": "현대차", "market": "KOSPI"},
-            "051910.KS": {"company_name": "LG화학", "market": "KOSPI"}
+            "175160.KQ": {"company_name": "씨유메디칼", "market": "KOSDAQ"},
         }
 
 TICKER_INFO = get_krx_market_data()
@@ -96,14 +99,11 @@ COMPANY_NAME_TO_TICKER = {info['company_name']: ticker for ticker, info in TICKE
 def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
     """
     효율적인 마스터 캐시를 사용하여 주식 데이터를 가져옵니다.
-    요청된 범위가 캐시에 있으면 바로 반환하고, 없으면 전체 데이터를 다운로드하여 캐시를 생성합니다.
     """
     master_cache_file = os.path.join(DATA_CACHE_DIR, f"{ticker}_master.parquet")
     
-    # 마스터 캐시 파일이 있는지 확인
     if os.path.exists(master_cache_file):
         df_master = pd.read_parquet(master_cache_file)
-        # --- 오류 수정 핵심: 인덱스가 DatetimeIndex인지 먼저 확인 ---
         if isinstance(df_master.index, pd.DatetimeIndex) and df_master.index.tz is not None:
             df_master.index = df_master.index.tz_localize(None)
         
@@ -114,19 +114,19 @@ def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
             req_end = pd.to_datetime(end_date)
 
             if cache_start <= req_start and cache_end >= req_end:
-                print(f"Cache hit for {ticker}. Loading from master cache.")
                 return df_master.loc[start_date:end_date]
         else:
              return pd.DataFrame()
 
-    print(f"Cache miss for {ticker}. Downloading full data range to create master cache.")
+    print(f"Cache miss for {ticker}. Downloading full data range.")
     try:
+        # 데이터 부족 방지를 위해 항상 충분한 기간 다운로드
         full_start_date = "2023-01-01"
-        full_end_date = datetime.date.today().strftime('%Y-%m-%d')
+        full_end_date = (datetime.date.today() + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
         df_full = yf.download(ticker, start=full_start_date, end=full_end_date, progress=False)
+        print(df_full.head())
         
         if df_full.empty or len(df_full.columns) == 0:
-            print(f"Warning: No data for {ticker}. Creating empty cache.")
             pd.DataFrame().to_parquet(master_cache_file)
             return pd.DataFrame()
         
@@ -153,7 +153,7 @@ def get_all_tickers_data(start_date: str, end_date: str, market: str | None = No
             ticker for ticker, info in TICKER_INFO.items() 
             if info['market'].upper() == market_upper
         ]
-
+    
     print(f"Fetching data for {len(target_tickers)} tickers" + (f" in {market} market." if market else "."))
 
     for ticker in target_tickers:
@@ -162,4 +162,5 @@ def get_all_tickers_data(start_date: str, end_date: str, market: str | None = No
             all_data[ticker] = df
     return all_data
 
-get_all_tickers_data("2023-01-01", "2025-07-23")
+get_all_tickers_data("2023-01-01", "2026-01-02")
+
