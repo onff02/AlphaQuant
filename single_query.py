@@ -277,3 +277,163 @@ def get_top_n_by_price(
         }
         for t, p in top_n
     ]
+import math
+import pandas as pd
+import yfinance as yf
+from typing import Optional
+
+# ----------------------------- 1) 두 종목 비교 -----------------------------
+def compare_two_stocks(
+    date: str,
+    company_a: str,
+    company_b: str,
+    metric: str = "close"  # close | volume | change_pct | market_cap
+) -> dict:
+    """
+    A·B 두 종목의 특정 지표(가격·거래량·등락률·시총)를 비교해 더 큰 쪽을 반환
+    """
+    ticker_a = COMPANY_NAME_TO_TICKER[company_a]
+    ticker_b = COMPANY_NAME_TO_TICKER[company_b]
+    metric = metric.lower()
+
+    def _get_value(ticker: str) -> float:
+        if metric == "close":
+            return get_stock_price(ticker, date, "close")["price"]
+        elif metric == "volume":
+            df = get_stock_data(ticker, date, date)
+            if df.empty:
+                return float("nan")
+            return float(df["Volume"].iloc[0])
+        elif metric == "change_pct":
+            return get_stock_change_rate(ticker, date)["change_pct"]
+        elif metric == "market_cap":
+            # yfinance 정보 필드 사용 (시장 상황에 따라 None 가능)
+            info = yf.Ticker(ticker).info
+            return float(info.get("marketCap") or float("nan"))
+        else:
+            raise ValueError("metric must be close|volume|change_pct|market_cap")
+
+    val_a, val_b = _get_value(ticker_a), _get_value(ticker_b)
+    higher = company_a if val_a > val_b else company_b
+
+    return {
+        "date":         date,
+        "metric":       metric,
+        "higher":       higher,
+        company_a: val_a,
+        company_b: val_b
+    }
+
+# -------------------------- 2) 두 지수 값 비교 -----------------------------
+def compare_market_index(date: str) -> dict:
+    """
+    같은 날짜 KOSPI vs KOSDAQ 지수 값 비교 후 더 높은 쪽 반환
+    """
+    kospi = get_market_index("^KS11", date)["value"]
+    kosdaq = get_market_index("^KQ11", date)["value"]
+    higher = "KOSPI" if kospi > kosdaq else "KOSDAQ"
+    return {"date": date, "higher_index": higher, "KOSPI": kospi, "KOSDAQ": kosdaq}
+
+# -------------- 3) 두 지수 전일 대비 상승률 비교 --------------------------
+def _index_change_rate(index_symbol: str, date: str) -> float:
+    dt = pd.to_datetime(date)
+    df = yf.download(index_symbol,
+                     (dt - pd.Timedelta(days=7)).strftime("%Y-%m-%d"),
+                     (dt + pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
+                     progress=False)
+    if df.empty:
+        return float("nan")
+    df.index = df.index.tz_localize(None) if df.index.tz else df.index
+    today = df.index[df.index <= dt].max()
+    prev  = df.index[df.index < today].max()
+    return (df.loc[today, "Close"] - df.loc[prev, "Close"]) / df.loc[prev, "Close"] * 100
+
+def compare_market_change_rate(date: str) -> dict:
+    """
+    전일 대비 상승률이 더 높은 지수를 반환
+    """
+    kospi_rate  = _index_change_rate("^KS11", date)
+    kosdaq_rate = _index_change_rate("^KQ11", date)
+    higher = "KOSPI" if kospi_rate > kosdaq_rate else "KOSDAQ"
+    return {"date": date, "higher_change": higher,
+            "KOSPI_change_pct": kospi_rate, "KOSDAQ_change_pct": kosdaq_rate}
+
+# ------ 4) 종목 등락률이 시장 평균보다 높은지 여부 -------------------------
+def is_stock_change_above_market(
+    date: str,
+    company_name: str,
+    market: Optional[str] = None   # None → 자동으로 그 종목 시장
+) -> dict:
+    """
+    개별 종목 등락률 vs 동 시장 평균 등락률 비교
+    """
+    ticker = COMPANY_NAME_TO_TICKER[company_name]
+    mkt = market or TICKER_INFO[ticker]["market"]
+    stock_pct = get_stock_change_rate(ticker, date)["change_pct"]
+
+    # 시장 평균 등락률
+    target = pd.to_datetime(date).strftime("%Y-%m-%d")
+    data = get_all_tickers_data(target, target, mkt)
+    deltas = []
+    for df in data.values():
+        if df.empty:
+            continue
+        close_today = float(df["Close"].iloc[0])
+        open_today  = float(df["Open"].iloc[0])
+        if open_today == 0:
+            continue
+        deltas.append((close_today - open_today) / open_today * 100)
+    market_avg = sum(deltas) / len(deltas) if deltas else float("nan")
+    higher = stock_pct > market_avg
+
+    return {"date": date, "market": mkt, "stock_change_pct": stock_pct,
+            "market_avg_change_pct": market_avg, "above_market": higher}
+
+# ---------------------- 5) 거래량 순위 반환 -------------------------------
+def get_stock_volume_rank(
+    date: str,
+    company_name: str,
+    market: Optional[str] = None
+) -> dict:
+    """
+    해당 날짜 거래량 순위 (1위가 가장 많음)
+    """
+    target = pd.to_datetime(date).strftime("%Y-%m-%d")
+    data = get_all_tickers_data(target, target, market)
+    volumes = []
+    for t, df in data.items():
+        if df.empty:
+            continue
+        vol = float(df["Volume"].iloc[0])
+        volumes.append((t, vol))
+    volumes.sort(key=lambda x: x[1], reverse=True)  # 내림차순
+    ranks = {t: idx + 1 for idx, (t, _) in enumerate(volumes)}
+
+    ticker = COMPANY_NAME_TO_TICKER[company_name]
+    return {"date": date, "market": market or "ALL",
+            "company": company_name, "rank": ranks.get(ticker)}
+
+# --------------- 6) 개별 거래량 비중(%) 계산 ------------------------------
+def get_stock_volume_share(
+    date: str,
+    company_name: str,
+    market: Optional[str] = None
+) -> dict:
+    """
+    (개별 거래량 / 시장 총 거래량) × 100
+    """
+    ticker = COMPANY_NAME_TO_TICKER[company_name]
+    target = pd.to_datetime(date).strftime("%Y-%m-%d")
+    df = get_stock_data(ticker, target, target)
+    if df.empty:
+        return {"error": "no data"}
+    vol_stock = float(df["Volume"].iloc[0])
+
+    # 시장 총 거래량
+    all_data = get_all_tickers_data(target, target, market or TICKER_INFO[ticker]["market"])
+    vol_total = sum(float(d["Volume"].iloc[0]) for d in all_data.values())
+    share_pct = (vol_stock / vol_total) * 100 if vol_total else float("nan")
+
+    return {"date": date, "market": market or "ALL", "company": company_name,
+            "volume": vol_stock, "market_total_volume": vol_total, "share_pct": share_pct}
+

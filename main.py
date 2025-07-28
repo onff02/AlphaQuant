@@ -231,6 +231,56 @@ async def handle_agent_query(request: Request):
                 n=int(params.get("number_1", 10)),
                 market=params.get("market")      # KOSPI/KOSDAQ
             )
+        # … 앞부분 생략 …
+
+        elif intent == "compare_two_stocks":
+            tool_result = compare_two_stocks(
+                date=params["date"],
+                company_a=params["company_a"],
+                company_b=params["company_b"],
+                metric=params.get("metric", "close")       # close|volume|change_pct|market_cap
+    )
+
+        elif intent == "compare_market_index":
+            tool_result = compare_market_index(
+                date=params["date"]
+            )
+
+        elif intent == "compare_market_change_rate":
+            tool_result = compare_market_change_rate(
+                date=params["date"]
+            )
+
+        elif intent == "is_stock_change_above_market":
+            tool_result = is_stock_change_above_market(
+                date=params["date"],
+                company_name=params["company_name"],
+                market=params.get("market")               # 선택적
+            )
+
+        elif intent == "get_stock_volume_rank":
+            tool_result = get_stock_volume_rank(
+                date=params["date"],
+                company_name=params["company_name"],
+                market=params.get("market")               # 선택적
+            )
+
+        elif intent == "get_stock_volume_share":
+            tool_result = get_stock_volume_share(
+                date=params["date"],
+                company_name=params["company_name"],
+                market=params.get("market")               # 선택적
+            )
+
+        elif intent == "get_top_n_by_price":
+            tool_result = get_top_n_by_price(
+                date=params["date"],
+                n=int(params.get("number_1", 10)),        # 상위 N개
+                market=params.get("market")               # KOSPI|KOSDAQ (선택)
+            )
+
+# … 이후 기존 다른 intent 매핑 …
+
             
         elif intent == "ambiguous_query":
             reason = params.get('reason', "질문이 모호합니다.")

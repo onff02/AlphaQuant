@@ -145,6 +145,38 @@ def analyze_intent_with_llm(user_query: str) -> dict:
         - `date`     (문자열, 필수)  
         - `number_1` (정수, 선택, 상위 N값·기본 10)
         - `market`   (문자열, 선택, `"KOSPI"|"KOSDAQ"`)
+    - `compare_two_stocks`: 두 종목의 특정 지표 비교  
+        - `date` (문자열, 필수, YYYY-MM-DD)  
+        - `company_a` (문자열, 필수)  
+        - `company_b` (문자열, 필수)  
+        - `metric` (문자열, 선택, "close"|"volume"|"change_pct"|"market_cap", 기본 "close")
+
+    - `compare_market_index`: KOSPI와 KOSDAQ 중 더 높은 지수 비교  
+        - `date` (문자열, 필수, YYYY-MM-DD)
+
+    - `compare_market_change_rate`: 전일 대비 상승률이 더 높은 지수 비교  
+        - `date` (문자열, 필수, YYYY-MM-DD)
+
+    - `is_stock_change_above_market`: 종목 등락률이 시장 평균보다 높은지 여부 확인  
+        - `company_name` (문자열, 필수)  
+        - `date` (문자열, 필수, YYYY-MM-DD)  
+        - `market` (문자열, 선택, "KOSPI"|"KOSDAQ", 미지정 시 해당 종목 시장)
+
+    - `get_stock_volume_rank`: 종목 거래량 순위 조회  
+        - `company_name` (문자열, 필수)  
+        - `date` (문자열, 필수, YYYY-MM-DD)  
+        - `market` (문자열, 선택, "KOSPI"|"KOSDAQ")
+
+    - `get_stock_volume_share`: 종목 거래량 비중 조회  
+        - `company_name` (문자열, 필수)  
+        - `date` (문자열, 필수, YYYY-MM-DD)  
+        - `market` (문자열, 선택, "KOSPI"|"KOSDAQ")
+
+    - `get_top_n_by_price`: 종가 기준 가격 TOP-N(가장 비싼 종목) 랭킹  
+        - `date` (문자열, 필수, YYYY-MM-DD)  
+        - `number_1` (정수, 선택, 상위 N값·기본 10)  
+        - `market` (문자열, 선택, "KOSPI"|"KOSDAQ")
+
     - `ambiguous_query`: 질문이 모호할 경우.
         - `reason` (문자열, 필수)
     - `unknown`: 의도를 파악할 수 없는 경우.
