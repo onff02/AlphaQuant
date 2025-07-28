@@ -1,12 +1,12 @@
 # conditional_query.py
 import pandas as pd
-from data_cache import get_all_tickers_data_for_date, TICKER_INFO
+from data_cache import get_all_tickers_data, TICKER_INFO
 
 def find_stocks_by_daily_change(date: str, change_type: str, market: str = None) -> list[str]:
     """
     특정일에 시가 대비 종가가 상승 또는 하락으로 마감한 종목을 찾습니다.
     """
-    data = get_all_tickers_data_for_date(date, days_before=1, market=market)
+    data = get_all_tickers_data(date, days_before=1, market=market)
     results = []
     target_date = pd.to_datetime(date)
 
@@ -23,7 +23,7 @@ def find_stocks_by_price_range(date: str, min_price: int, max_price: int = None,
     """
     특정일에 종가가 주어진 가격 범위 내에 있는 종목을 찾습니다.
     """
-    data = get_all_tickers_data_for_date(date, days_before=1, market=market)
+    data = get_all_tickers_data(date, days_before=1, market=market)
     results = []
     target_date = pd.to_datetime(date)
     
@@ -42,7 +42,7 @@ def find_stocks_by_volume_surge_vs_yesterday(date: str, threshold_percent: float
     """
     전일 대비 거래량이 특정 비율(%) 이상 급증한 종목을 찾습니다.
     """
-    data = get_all_tickers_data_for_date(date, days_before=5, market=market) # 영업일 고려 5일 전 데이터 로드
+    data = get_all_tickers_data(date, days_before=5, market=market) # 영업일 고려 5일 전 데이터 로드
     results = []
     target_date = pd.to_datetime(date)
 
@@ -66,7 +66,7 @@ def find_stocks_by_absolute_volume(date: str, min_volume: int, market: str = Non
     """
     특정일에 거래량이 주어진 값 이상인 종목을 찾습니다.
     """
-    data = get_all_tickers_data_for_date(date, days_before=1, market=market)
+    data = get_all_tickers_data(date, days_before=1, market=market)
     results = []
     target_date = pd.to_datetime(date)
 
@@ -85,7 +85,7 @@ def find_stocks_by_increase_and_volume(date: str, market: str = None) -> list[st
     """
     특정일에 상승 마감하고, 전일 대비 거래량도 증가한 종목을 찾습니다.
     """
-    data = get_all_tickers_data_for_date(date, days_before=5, market=market)
+    data = get_all_tickers_data(date, days_before=5, market=market)
     results = []
     target_date = pd.to_datetime(date)
 
