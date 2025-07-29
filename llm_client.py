@@ -229,6 +229,14 @@ def analyze_intent_with_llm(user_query: str) -> dict:
         "response": [{{ "intent": "find_volume_surge", "params": {{ "date": "2024-09-12", "number_1": 20, "number_2": 500 }} }}]
       }}
       ```
+    - 질문: "동구바이오제약이 2024-06-01부터 2025-06-30까지 데드크로스 또는 골든크로스가 몇번 발생했어?"
+        ```json
+        {{
+            "response": [
+                {{ "intent": "count_cross_signal_period", "params": {{ "company_name": "동구바이오제약", "start_date": "2024-06-01", "end_date": "2025-06-30", "cross_type": "dead" }} }},
+                {{ "intent": "count_cross_signal_period", "params": {{ "company_name": "동구바이오제약", "start_date": "2024-06-01", "end_date": "2025-06-30", "cross_type": "golden" }} }}
+            ]
+        }}
     """
     
     messages = [
