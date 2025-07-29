@@ -71,6 +71,7 @@ def analyze_intent_with_llm(user_query: str) -> dict:
     3.  **날짜 처리**: '오늘', '어제'와 같은 상대적인 시간 표현은 아래 명시된 오늘 날짜를 기준으로 절대적인 날짜(YYYY-MM-DD)로 변환해야 합니다.
     4.  **주석 금지**: JSON 출력에는 절대로 주석(`//` 또는 `/* */`)을 포함하지 마세요.
     5.  **출력 형태**: 출력은 반드시 JSON이어야 하며, "response"라는 키를 포함해야 합니다. 이 키의 값은 `intent` 객체들의 리스트여야 합니다.
+    6.  **모호한 질문 처리**: 질문이 모호하거나 명확하지 않은 경우, `ambiguous_query` intent를 사용하여 이유를 설명해야 합니다.
         ```json
         {{
             "response": [
@@ -202,6 +203,7 @@ def analyze_intent_with_llm(user_query: str) -> dict:
 
     - `ambiguous_query`: 질문이 모호할 경우.
         - `reason` (문자열, 필수)
+
     - `unknown`: 의도를 파악할 수 없는 경우.
 
     ## 예시
@@ -237,19 +239,26 @@ def analyze_intent_with_llm(user_query: str) -> dict:
                 {{ "intent": "count_cross_signal_period", "params": {{ "company_name": "동구바이오제약", "start_date": "2024-06-01", "end_date": "2025-06-30", "cross_type": "golden" }} }}
             ]
         }}
+        ```
+    - 질문: "2025-01-20의 종가를 보여줘"
+        ```json
+        {{
+            "response": [{{ "intent": "ambiguous_query", "params": {{ "reason": "특정 종목명이 명시되지 않았습니다." }} }}]
+        }}
+        ```
     """
-    
+
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": f"질문: {user_query}"}
     ]
-    
+
     try:
         llm_response = call_hyperclova(messages)
         json_match = re.search(r'\{.*\}', llm_response, re.DOTALL)
         if not json_match:
             raise ValueError("LLM response does not contain a valid JSON object.")
-        
+
         intent_data = json.loads(json_match.group())
         intent_data = intent_data.get("response", [])
         print(f"LLM Response: {json.dumps(intent_data, ensure_ascii=False, indent=2)}")
