@@ -357,3 +357,80 @@ def count_cross_signal_period(ticker: str, start_date: str, end_date: str, cross
     except Exception as e:
         print(f"Error in count_cross_signal_period: {type(e).__name__} - {e}")
         return None
+
+def find_cross_signal_stocks_period(
+    start_date: str, 
+    end_date: str, 
+    cross_type: str, 
+    short_ma: int = 5, 
+    long_ma: int = 20, 
+    top_n: int = 10, 
+    market = None
+):
+    """
+    [신규] 특정 기간 동안 골든크로스 또는 데드크로스가 발생한 종목들을 검색합니다.
+    """
+    try:
+        # MA 계산에 필요한 '준비' 기간을 확보하기 위해 실제 데이터 로딩 시작일을 앞당깁니다.
+        warm_up_period = pd.Timedelta(days=long_ma + 40)
+        actual_start_date = (pd.to_datetime(start_date) - warm_up_period).strftime('%Y-%m-%d')
+        
+        # 지정된 시장의 모든 종목 데이터를 한 번에 불러옵니다.
+        all_data = get_all_tickers_data(actual_start_date, end_date, market)
+
+        if not all_data:
+            return []
+
+        result_stocks = []
+        
+        # 모든 종목에 대해 반복
+        for ticker, df in all_data.items():
+            if df.empty or len(df) < long_ma + 1:
+                continue
+
+            # 이동평균 계산
+            df[f'MA{short_ma}'] = df['Close'].rolling(window=short_ma).mean()
+            df[f'MA{long_ma}'] = df['Close'].rolling(window=long_ma).mean()
+            
+            # 이전 날짜의 MA 값을 현재 행에 추가
+            df[f'Prev_MA{short_ma}'] = df[f'MA{short_ma}'].shift(1)
+            df[f'Prev_MA{long_ma}'] = df[f'MA{long_ma}'].shift(1)
+
+            # 사용자가 요청한 실제 기간 내의 데이터만 필터링
+            analysis_df = df.loc[start_date:end_date].copy()
+            
+            if analysis_df.empty:
+                continue
+
+            cross_events = pd.DataFrame() # 빈 데이터프레임으로 초기화
+            if cross_type == 'golden':
+                cross_events = analysis_df[
+                    (analysis_df[f'MA{short_ma}'] > analysis_df[f'MA{long_ma}']) & 
+                    (analysis_df[f'Prev_MA{short_ma}'] <= analysis_df[f'Prev_MA{long_ma}'])
+                ]
+            elif cross_type == 'dead':
+                cross_events = analysis_df[
+                    (analysis_df[f'MA{short_ma}'] < analysis_df[f'MA{long_ma}']) & 
+                    (analysis_df[f'Prev_MA{short_ma}'] >= analysis_df[f'Prev_MA{long_ma}'])
+                ]
+
+            # 해당 기간 내에 크로스가 발생했다면 결과에 추가
+            if not cross_events.empty:
+                # 기간 내 첫 번째 크로스 발생일을 기록
+                first_cross_date = cross_events.index[0]
+                result_stocks.append({
+                    "ticker": ticker,
+                    "signal": f"{cross_type}_cross",
+                    "date": first_cross_date.strftime('%Y-%m-%d')
+                })
+
+        # 크로스가 발생한 날짜 순으로 정렬
+        sorted_list = sorted(result_stocks, key=lambda x: x['date'])
+        
+        return sorted_list[:top_n]
+
+    except Exception as e:
+        print(f"Error in find_cross_signal_stocks_period: {type(e).__name__} - {e}")
+        import traceback
+        traceback.print_exc()
+        return None

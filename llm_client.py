@@ -157,15 +157,18 @@ def analyze_intent_with_llm(user_query: str) -> dict:
     - `get_falling_stock_count`: 특정 날짜에 하락 마감한 종목 수 조회  
         - `date` (문자열, 필수)
         - `market` (문자열, 선택, `"KOSPI"|"KOSDAQ"` 미지정 시 전체)
-    - 'get_top_n': TOP-N 종목 랭킹 통합 함수
-        - 'date'       (문자열, 필수, YYYY-MM-DD)
-        - 'n'          (정수, 선택, 상위 N값 · 기본 10)
-        - 'metric'     (문자열, 필수, "change"|"volume"|"price")
-            - "change": 시가 대비 종가 변화율(%)
-            - "volume": 거래량
-            - "price" : 종가
-        - 'change_type' (문자열, 선택, "rise"|"fall", metric=="change"일 때만 사용 · 기본 "rise")
-        - 'market'     (문자열, 선택, "KOSPI"|"KOSDAQ"|"ALL", 기본 전체 시장)
+    - `get_top_n_by_change`: 상승률 또는 하락률 TOP-N 종목 랭킹  
+        - `date`         (문자열, 필수, YYYY-MM-DD)  
+        - `change_type`  (문자열, 필수, `"rise"|"fall"`)  
+        - `number_1`     (정수, 선택, 상위 N값·기본 10)  
+        - `market`       (문자열, 선택, `"KOSPI"|"KOSDAQ"`)
+    - `get_top_n_by_volume`: 거래량 TOP-N 종목 랭킹  
+        - `date`     (문자열, 필수)  
+        - `number_1` (정수, 선택, 상위 N값·기본 10)
+    - `get_top_n_by_price`: 종가 기준 가격 TOP-N(가장 비싼 종목) 랭킹  
+        - `date`     (문자열, 필수)  
+        - `number_1` (정수, 선택, 상위 N값·기본 10)
+        - `market`   (문자열, 선택, `"KOSPI"|"KOSDAQ"`)
     - `compare_two_stocks`: 두 종목의 특정 지표 비교  
         - `date` (문자열, 필수, YYYY-MM-DD)  
         - `company_a` (문자열, 필수)  
@@ -193,7 +196,13 @@ def analyze_intent_with_llm(user_query: str) -> dict:
         - `date` (문자열, 필수, YYYY-MM-DD)  
         - `market` (문자열, 선택, "KOSPI"|"KOSDAQ")
 
+    - `get_top_n_by_price`: 종가 기준 가격 TOP-N(가장 비싼 종목) 랭킹  
+        - `date` (문자열, 필수, YYYY-MM-DD)  
+        - `number_1` (정수, 선택, 상위 N값·기본 10)  
+        - `market` (문자열, 선택, "KOSPI"|"KOSDAQ")
     
+    - `find_cross_signal_period`: 특정 기간 동안 골든/데드 크로스가 발생한 종목 검색
+        - `start_date` (문자열, 필수), `end_date` (문자열, 필수), `cross_type` (문자열, 필수, "golden"|"dead"), `short_ma` (정수, 선택), `long_ma` (정수, 선택), `top_n` (정수, 선택), `market` (문자열, 선택)
 
     - `ambiguous_query`: 질문이 모호할 경우.
         - `reason` (문자열, 필수)
@@ -306,7 +315,8 @@ def generate_final_answer_with_llm(user_query: str, tool_result_list: any, inten
     - **결과가 리스트인 경우 (예: 종목 검색)**
         - 서론: "요청하신 조건에 맞는 종목은 총 O개입니다."와 같이 결과의 개요를 먼저 제시합니다.
         - 본론: 중요한 정보를 목록 형태로 명확하게 보여줍니다. (예: `회사명: OOO, 등락률: X.XX%`)
-        - 요약: 리스트가 20개를 초과하면, 상위 20개만 보여주고 "그 외 O개 종목이 더 있습니다."라고 요약합니다.
+        - 요약: 리스트가 20개를 초과하면, 상위 20개만 보여주고 "그 외 생략된 종목들이 존재합니다."라고 요약합니다.
+          단, 지나치게 많이 생략하지 않도록 주의합니다. (예: 50개 중 45개를 생략하면 안 됩니다.)
 
     - **결과가 단일 값인 경우 (예: 특정 종목 가격 조회)**
         - "OOO의 OOOO년 O월 O일 종가는 XX,XXX원입니다." 와 같이 명료한 한 문장으로 정보를 전달합니다.

@@ -120,6 +120,17 @@ async def handle_agent_query(request: Request):
                     market=params.get('market')
                 )
                 
+            elif intent =="find_cross_signal_period":
+                tool_result = find_cross_signal_stocks_period(
+                    start_date=params['start_date'],
+                    end_date=params['end_date'],
+                    cross_type=params['cross_type'],
+                    short_ma=int(params.get('number_1', 5)),
+                    long_ma=int(params.get('number_2', 20)),
+                    top_n=int(params.get('top_n', 50)),
+                    market=params.get('market')
+                )
+
             elif intent == "count_cross_signal_period":
                 company_name = params.get("company_name")
                 if company_name and company_name in COMPANY_NAME_TO_TICKER:
@@ -147,7 +158,6 @@ async def handle_agent_query(request: Request):
                         if result['count'] > 0:
                             tool_result.append({
                                 'ticker': ticker,
-                                'count': result['count'],
                             })
                             if len(tool_result) >= 50:  # 상위 50개 종목만 반환
                                 break
@@ -233,13 +243,25 @@ async def handle_agent_query(request: Request):
                     market=params.get("market")
                 )
 
-            elif intent == "get_top_n":
-                tool_result = get_top_n(
+            elif intent == "get_top_n_by_change":
+                tool_result = get_top_n_by_change(
                     date=params["date"],
-                    n=int(params.get("n", 10)),
-                    market=params.get("market"),
-                    metric=params.get("metric", "change"),
-                    change_type=params.get("change_type", "rise")
+                    change_type=params.get("change_type", "rise"),   # "rise" 또는 "fall"
+                    n=int(params.get("number_1", 10)),                # TOP-N 값
+                    market=params.get("market")                       # KOSPI/KOSDAQ 선택적 필터
+                )
+
+            elif intent == "get_top_n_by_volume":
+                tool_result = get_top_n_by_volume(
+                    date=params["date"],
+                    n=int(params.get("number_1", 10))
+                )
+
+            elif intent == "get_top_n_by_price":
+                tool_result = get_top_n_by_price(
+                    date=params["date"],
+                    n=int(params.get("number_1", 10)),
+                    market=params.get("market")      # KOSPI/KOSDAQ
                 )
             # … 앞부분 생략 …
 
@@ -282,7 +304,12 @@ async def handle_agent_query(request: Request):
                     market=params.get("market")               # 선택적
                 )
 
-            
+            elif intent == "get_top_n_by_price":
+                tool_result = get_top_n_by_price(
+                    date=params["date"],
+                    n=int(params.get("number_1", 10)),        # 상위 N개
+                    market=params.get("market")               # KOSPI|KOSDAQ (선택)
+                )
 
             elif intent == "ambiguous_query":
                 reason = params.get('reason', "질문이 모호합니다.")
