@@ -132,6 +132,21 @@ async def handle_agent_query(request: Request):
                         short_ma=int(params.get('number_1', 5)),
                         long_ma=int(params.get('number_2', 20))
                     )
+                elif company_name is None: # 전체 종목에 대해 실행
+                    tool_result = []
+                    for ticker in TICKER_INFO.keys():
+                        result = count_cross_signal_period(
+                                ticker=ticker,
+                                start_date=params['start_date'],
+                                end_date=params['end_date'],
+                                cross_type=params['cross_type'],
+                                short_ma=int(params.get('number_1', 5)),
+                                long_ma=int(params.get('number_2', 20))
+                            )
+                        if result['count'] > 0:
+                            tool_result.append({
+                                'ticker': ticker,
+                            })
                 else:
                     return JSONResponse(content={'answer': f"'{company_name}'에 해당하는 종목을 찾을 수 없습니다."})
 
