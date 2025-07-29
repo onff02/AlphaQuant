@@ -328,7 +328,9 @@ def find_bollinger_band_touch_stocks(date: str, top_n: int = 100, band: str = 'u
 def count_cross_signal_period(ticker: str, start_date: str, end_date: str, cross_type: str, short_ma: int = 5, long_ma: int = 20) -> dict | None:
     """특정 기간 동안 한 종목의 골든크로스 또는 데드크로스 발생 횟수를 셉니다."""
     try:
-        df = get_stock_data(ticker, start_date, end_date)
+        warm_up_period = pd.Timedelta(days=long_ma + 40)
+        actual_start_date = (pd.to_datetime(start_date) - warm_up_period).strftime('%Y-%m-%d')
+        df = get_stock_data(ticker, actual_start_date, end_date)
         if df.empty or len(df) < long_ma + 1:
             return {"ticker": ticker, "count": 0, "reason": "Not enough data"}
 
