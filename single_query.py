@@ -3,6 +3,7 @@ import math
 import yfinance as yf
 from typing import Optional
 from data_cache import get_krx_market_data, get_all_tickers_data, get_stock_data
+
 TICKER_INFO = get_krx_market_data()
 COMPANY_NAME_TO_TICKER = {info['company_name']: ticker for ticker, info in TICKER_INFO.items()}
 def _find_actual_trading_day(df: pd.DataFrame, target: pd.Timestamp) -> Optional[pd.Timestamp]:
@@ -352,8 +353,10 @@ def compare_market_change_rate(date: str) -> dict:
     """
     전일 대비 상승률이 더 높은 지수를 반환
     """
-    kospi_rate  = _index_change_rate("^KS11", date)
-    kosdaq_rate = _index_change_rate("^KQ11", date)
+    kospi_rate_series  = _index_change_rate("^KS11", date)
+    kosdaq_rate_series = _index_change_rate("^KQ11", date)
+    kospi_rate  = kospi_rate_series.iloc[0]
+    kosdaq_rate = kosdaq_rate_series.iloc[0]
     higher = "KOSPI" if kospi_rate > kosdaq_rate else "KOSDAQ"
     return {"date": date, "higher_change": higher,
             "KOSPI_change_pct": kospi_rate, "KOSDAQ_change_pct": kosdaq_rate}

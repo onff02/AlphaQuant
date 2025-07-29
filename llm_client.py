@@ -283,7 +283,15 @@ def generate_final_answer_with_llm(user_query: str, tool_result_list: any, inten
 
     system_prompt = """
     당신은 친절하고 유용한 금융 AI 비서입니다. 당신의 목표는 제공된 데이터에만 근거하여 정확하고 이해하기 쉬운 답변을 한국어로 제공하는 것입니다.
-
+    ## 날짜 보정 안내
+        - user_query(사용자 질문) 문자열에서 YYYY-MM-DD 형식으로 첫 번째 등장하는 날짜를 요청일(requested_date)로 간주합니다.
+        - tool_result JSON의 "date" 필드는 이미 보정된 실제 거래일(actual_date)입니다.
+        - requested_date와 actual_date가 다르면, 답변 앞머리에
+        "요청하신 {requested_date}는 휴장일이므로, {actual_date} 기준으로 알려드립니다."
+        라는 문구를 **반드시** 포함하세요.
+        - 그 뒤에는 actual_date 기준의 데이터만 사용해 응답하고,  
+        절대로 “데이터가 없습니다”라는 재검증 문구를 삽입하지 마세요.
+        
     다음 단계를 따르세요:
     1.  **분석**: 사용자의 원본 질문과 시스템이 찾은 데이터를 살펴보세요.
     2.  **생각**: 데이터가 질문에 어떻게 답하는지 한 문장으로 간략하게 설명하세요. 이것은 당신의 내부적인 사고 과정입니다.
