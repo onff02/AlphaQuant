@@ -233,25 +233,13 @@ async def handle_agent_query(request: Request):
                     market=params.get("market")
                 )
 
-            elif intent == "get_top_n_by_change":
-                tool_result = get_top_n_by_change(
+            elif intent == "get_top_n":
+                tool_result = get_top_n(
                     date=params["date"],
-                    change_type=params.get("change_type", "rise"),   # "rise" 또는 "fall"
-                    n=int(params.get("number_1", 10)),                # TOP-N 값
-                    market=params.get("market")                       # KOSPI/KOSDAQ 선택적 필터
-                )
-
-            elif intent == "get_top_n_by_volume":
-                tool_result = get_top_n_by_volume(
-                    date=params["date"],
-                    n=int(params.get("number_1", 10))
-                )
-
-            elif intent == "get_top_n_by_price":
-                tool_result = get_top_n_by_price(
-                    date=params["date"],
-                    n=int(params.get("number_1", 10)),
-                    market=params.get("market")      # KOSPI/KOSDAQ
+                    n=int(params.get("n", 10)),
+                    market=params.get("market"),
+                    metric=params.get("metric", "change"),
+                    change_type=params.get("change_type", "rise")
                 )
             # … 앞부분 생략 …
 
@@ -294,12 +282,7 @@ async def handle_agent_query(request: Request):
                     market=params.get("market")               # 선택적
                 )
 
-            elif intent == "get_top_n_by_price":
-                tool_result = get_top_n_by_price(
-                    date=params["date"],
-                    n=int(params.get("number_1", 10)),        # 상위 N개
-                    market=params.get("market")               # KOSPI|KOSDAQ (선택)
-                )
+            
 
             elif intent == "ambiguous_query":
                 reason = params.get('reason', "질문이 모호합니다.")

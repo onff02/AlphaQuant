@@ -157,18 +157,15 @@ def analyze_intent_with_llm(user_query: str) -> dict:
     - `get_falling_stock_count`: 특정 날짜에 하락 마감한 종목 수 조회  
         - `date` (문자열, 필수)
         - `market` (문자열, 선택, `"KOSPI"|"KOSDAQ"` 미지정 시 전체)
-    - `get_top_n_by_change`: 상승률 또는 하락률 TOP-N 종목 랭킹  
-        - `date`         (문자열, 필수, YYYY-MM-DD)  
-        - `change_type`  (문자열, 필수, `"rise"|"fall"`)  
-        - `number_1`     (정수, 선택, 상위 N값·기본 10)  
-        - `market`       (문자열, 선택, `"KOSPI"|"KOSDAQ"`)
-    - `get_top_n_by_volume`: 거래량 TOP-N 종목 랭킹  
-        - `date`     (문자열, 필수)  
-        - `number_1` (정수, 선택, 상위 N값·기본 10)
-    - `get_top_n_by_price`: 종가 기준 가격 TOP-N(가장 비싼 종목) 랭킹  
-        - `date`     (문자열, 필수)  
-        - `number_1` (정수, 선택, 상위 N값·기본 10)
-        - `market`   (문자열, 선택, `"KOSPI"|"KOSDAQ"`)
+    - 'get_top_n': TOP-N 종목 랭킹 통합 함수
+        - 'date'       (문자열, 필수, YYYY-MM-DD)
+        - 'n'          (정수, 선택, 상위 N값 · 기본 10)
+        - 'metric'     (문자열, 필수, "change"|"volume"|"price")
+            - "change": 시가 대비 종가 변화율(%)
+            - "volume": 거래량
+            - "price" : 종가
+        - 'change_type' (문자열, 선택, "rise"|"fall", metric=="change"일 때만 사용 · 기본 "rise")
+        - 'market'     (문자열, 선택, "KOSPI"|"KOSDAQ"|"ALL", 기본 전체 시장)
     - `compare_two_stocks`: 두 종목의 특정 지표 비교  
         - `date` (문자열, 필수, YYYY-MM-DD)  
         - `company_a` (문자열, 필수)  
@@ -196,10 +193,7 @@ def analyze_intent_with_llm(user_query: str) -> dict:
         - `date` (문자열, 필수, YYYY-MM-DD)  
         - `market` (문자열, 선택, "KOSPI"|"KOSDAQ")
 
-    - `get_top_n_by_price`: 종가 기준 가격 TOP-N(가장 비싼 종목) 랭킹  
-        - `date` (문자열, 필수, YYYY-MM-DD)  
-        - `number_1` (정수, 선택, 상위 N값·기본 10)  
-        - `market` (문자열, 선택, "KOSPI"|"KOSDAQ")
+    
 
     - `ambiguous_query`: 질문이 모호할 경우.
         - `reason` (문자열, 필수)
