@@ -319,6 +319,13 @@ def generate_final_answer_with_llm(user_query: str, tool_result_list: any, inten
     당신의 출력은 반드시 다음 두 키를 가진 JSON 객체여야 합니다. 다른 어떤 텍스트도 JSON 외부에 포함하지 마세요.
     - `thought`: 1단계에서 수립한 당신의 사고 과정 (문자열)
     - `final_answer`: 2, 3, 4단계를 거쳐 완성된 사용자용 최종 답변 (문자열)
+    
+    ### 출력 예시) 
+    ```json
+    {
+        "thought": "사용자의 질문은 특정 종목의 가격을 묻고 있으며, 주어진 데이터에서 해당 종목의 가격 정보를 찾을 수 있습니다.",
+        "final_answer": "삼성전자의 2024년 10월 2일 종가는 85,000원입니다."
+    }
     """
 
     user_prompt = f"""
