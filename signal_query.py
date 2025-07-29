@@ -328,9 +328,7 @@ def find_bollinger_band_touch_stocks(date: str, top_n: int = 100, band: str = 'u
 def count_cross_signal_period(ticker: str, start_date: str, end_date: str, cross_type: str, short_ma: int = 5, long_ma: int = 20) -> dict | None:
     """특정 기간 동안 한 종목의 골든크로스 또는 데드크로스 발생 횟수를 셉니다."""
     try:
-        warm_up_period = pd.Timedelta(days=long_ma + 40)
-        actual_start_date = (pd.to_datetime(start_date) - warm_up_period).strftime('%Y-%m-%d')
-        df = get_stock_data(ticker, actual_start_date, end_date)
+        df = get_stock_data(ticker, start_date, end_date)
         if df.empty or len(df) < long_ma + 1:
             return {"ticker": ticker, "count": 0, "reason": "Not enough data"}
 
@@ -341,12 +339,14 @@ def count_cross_signal_period(ticker: str, start_date: str, end_date: str, cross
         df[f'Prev_MA{short_ma}'] = df[f'MA{short_ma}'].shift(1)
         df[f'Prev_MA{long_ma}'] = df[f'MA{long_ma}'].shift(1)
 
+        analysis_df = df.loc[start_date:end_date].copy()
+
         count = 0
         dates = []
         if cross_type == 'golden':
-            cross_events = df[(df[f'MA{short_ma}'] > df[f'MA{long_ma}']) & (df[f'Prev_MA{short_ma}'] <= df[f'Prev_MA{long_ma}'])]
+            cross_events = analysis_df[(analysis_df[f'MA{short_ma}'] > analysis_df[f'MA{long_ma}']) & (analysis_df[f'Prev_MA{short_ma}'] <= analysis_df[f'Prev_MA{long_ma}'])]
         elif cross_type == 'dead':
-            cross_events = df[(df[f'MA{short_ma}'] < df[f'MA{long_ma}']) & (df[f'Prev_MA{short_ma}'] >= df[f'Prev_MA{long_ma}'])]
+            cross_events = analysis_df[(analysis_df[f'MA{short_ma}'] < analysis_df[f'MA{long_ma}']) & (analysis_df[f'Prev_MA{short_ma}'] >= analysis_df[f'Prev_MA{long_ma}'])]
         else:
             return None
         
