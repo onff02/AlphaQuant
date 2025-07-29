@@ -153,9 +153,7 @@ def find_volume_surge_stocks(date: str, top_n: int = 5, period: int = 20, surge_
         for ticker, df in all_data.items():
             if len(df) < period: continue
             
-            # --- [수정된 부분] ---
-            # 오늘 거래량을 제외한 과거 'period'일의 이동평균을 계산하기 위해 .shift(1)을 추가합니다.
-            df[f'Volume_MA{period}'] = df['Volume'].shift(1).rolling(window=period).mean()
+            df[f'Volume_MA{period}'] = df['Volume'].rolling(window=period).mean()
 
             if actual_date in df.index:
                 volume = float(df.loc[actual_date, 'Volume'])
