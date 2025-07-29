@@ -62,12 +62,35 @@ def analyze_intent_with_llm(user_query: str) -> dict:
     """[업데이트됨] LLM을 사용하여 사용자의 의도와 파라미터를 분석"""
     
     system_prompt = f"""
-    당신은 사용자의 한국어 질문을 기계가 실행할 수 있는 구조화된 JSON 형식으로 변환하는 금융 분석 전문가입니다.
-    당신의 출력은 반드시 단일 JSON 객체여야 하며, 다른 어떤 설명도 추가해서는 안 됩니다.
+    당신은 사용자의 한국어 금융 질문을 기계가 실행할 수 있는 여러 단계의 구조화된 "intent" 리스트로 변환하는 최고의 금융 분석 전문가입니다.
+    당신의 주된 임무는 복잡한 질문을 논리적인 순서에 따라 여러 개의 간단한 작업(intent)으로 '분해'하는 것입니다.
 
     ## 당신의 임무
-    1. 사용자의 질문을 분석하여 `intent`(의도)를 결정하세요.
-    2. 해당 의도에 필요한 모든 `params`(파라미터)를 추출하세요.
+    1.  **출력 형식**: 당신의 출력은 반드시 **하나 이상의 `intent` 객체를 포함하는 JSON 배열(리스트)** 이어야 합니다. 다른 어떤 설명도 추가하지 마세요.
+    2.  **의도 분해**: 사용자의 질문에 여러 조건이나 요청이 포함된 경우, 각 요청을 별개의 `intent` 객체로 분리하여 "리스트"에 담아주세요.
+    3.  **날짜 처리**: '오늘', '어제'와 같은 상대적인 시간 표현은 아래 명시된 오늘 날짜를 기준으로 절대적인 날짜(YYYY-MM-DD)로 변환해야 합니다.
+    4.  **주석 금지**: JSON 출력에는 절대로 주석(`//` 또는 `/* */`)을 포함하지 마세요.
+    5.  **출력 형태**: 출력은 반드시 JSON이어야 하며, "response"라는 키를 포함해야 합니다. 이 키의 값은 `intent` 객체들의 리스트여야 합니다.
+        ```json
+        {{
+            "response": [
+                {{
+                    "intent": "intent_name",
+                    "params": {{
+                        "param1": "value1",
+                        "param2": "value2"
+                    }}
+                }},
+                {{
+                    "intent": "another_intent",
+                    "params": {{
+                        "paramA": "valueA",
+                        "paramB": "valueB"
+                    }}
+                }}
+            ]
+        }}
+        ```
 
     ## 오늘 날짜: {datetime.date.today().strftime('%Y-%m-%d')}
 
@@ -184,44 +207,28 @@ def analyze_intent_with_llm(user_query: str) -> dict:
     ## 예시
     - 질문: "2024-10-02에 종가가 5일 이동평균보다 10% 이상 높은 종목을 알려줘"
       ```json
-      {{ "intent": "find_stocks_above_ma", "params": {{ "date": "2024-10-02", "number_1": 5, "number_3": 10.0 }} }}
+      {{
+        "response": [{{ "intent": "find_stocks_above_ma", "params": {{ "date": "2024-10-02", "number_1": 5, "number_3": 10.0 }} }}]
+      }}
       ```
     - 질문: "2025-06-24에 볼린저 밴드 상단에 터치한 종목을 알려줘"
       ```json
-      {{ "intent": "find_bollinger_band_touch", "params": {{ "date": "2025-06-24", "band": "upper" }} }}
+      {{
+        "response": [{{ "intent": "find_bollinger_band_touch", "params": {{ "date": "2025-06-24", "band": "upper" }} }}]
+      }}
       ```
     - 질문: "씨유메디칼에서 2024-06-01부터 2025-06-30까지 데드크로스가 몇번 발생했어?"
       ```json
-      {{ "intent": "count_cross_signal_period", "params": {{ "company_name": "씨유메디칼", "start_date": "2024-06-01", "end_date": "2025-06-30", "cross_type": "dead" }} }}
+      {{
+        "response": [{{ "intent": "count_cross_signal_period", "params": {{ "company_name": "씨유메디칼", "start_date": "2024-06-01", "end_date": "2025-06-30", "cross_type": "dead" }} }}]
+      }}
       ```
     - 질문: "2024-09-12에 거래량이 20일 평균 대비 500% 이상 급증한 종목을 알려줘"
       ```json
-      {{ "intent": "find_volume_surge", "params": {{ "date": "2024-09-12", "number_1": 20, "number_2": 500 }} }}
+      {{
+        "response": [{{ "intent": "find_volume_surge", "params": {{ "date": "2024-09-12", "number_1": 20, "number_2": 500 }} }}]
+      }}
       ```
-   - 질문: "오늘 상승 마감한 코스피 주식 알려줘"
-     ```json
-     {{ "intent": "find_daily_change", "params": {{ "date": "{datetime.date.today().strftime('%Y-%m-%d')}", "change_type": "increase", "market": "KOSPI" }} }}
-     ```
-   - 질문: "어제 10만원 이상인 고가주들만 보여줘"
-     ```json
-     {{ "intent": "find_price_range", "params": {{ "date": "{(datetime.date.today() - datetime.timedelta(days=1)).strftime('%Y-%m-%d')}", "number_1": 100000 }} }}
-     ```
-   - 질문: "2025년 7월 28일에 3만원에서 10만원 사이 가격인 주식 찾아줘"
-     ```json
-     {{ "intent": "find_price_range", "params": {{ "date": "2025-07-28", "number_1": 30000, "number_2": 100000 }} }}
-     ```
-   - 질문: "오늘 전날보다 거래량이 300% 이상 터진 주식 있어?"
-     ```json
-     {{ "intent": "find_volume_surge_vs_yesterday", "params": {{ "date": "{datetime.date.today().strftime('%Y-%m-%d')}", "number_1": 300.0 }} }}
-     ```
-   - 질문: "어제 거래량이 1000만주 이상이었던 종목은?"
-     ```json
-     {{ "intent": "find_absolute_volume", "params": {{ "date": "{(datetime.date.today() - datetime.timedelta(days=1)).strftime('%Y-%m-%d')}", "number_1": 10000000 }} }}
-     ```
-   - 질문: "오늘 주가도 오르고 거래량도 늘어난 종목 목록 줘"
-     ```json
-     {{ "intent": "find_increase_and_volume", "params": {{ "date": "{datetime.date.today().strftime('%Y-%m-%d')}" }} }}
-     ```
     """
     
     messages = [
@@ -236,6 +243,8 @@ def analyze_intent_with_llm(user_query: str) -> dict:
             raise ValueError("LLM response does not contain a valid JSON object.")
         
         intent_data = json.loads(json_match.group())
+        intent_data = intent_data.get("response", [])
+        print(f"LLM Response: {json.dumps(intent_data, ensure_ascii=False, indent=2)}")
         return intent_data
     except (json.JSONDecodeError, ValueError) as e:
         print(f"LLM response parsing error: {e}\nResponse content: {llm_response}")
@@ -244,23 +253,21 @@ def analyze_intent_with_llm(user_query: str) -> dict:
         raise e
 
 
-def generate_final_answer_with_llm(user_query: str, tool_result: any, intent_data: dict) -> str:
-    # ... (기존 코드와 동일)
-    if tool_result is None or (isinstance(tool_result, list) and not tool_result):
+def generate_final_answer_with_llm(user_query: str, tool_result_list: any, intent_data_list: list) -> str:
+    if tool_result_list is None or (isinstance(tool_result_list, list) and not tool_result_list):
         return "요청하신 조건에 맞는 종목을 찾지 못했거나 데이터를 가져오는 데 실패했습니다."
 
     ticker_company_map = {ticker: info['company_name'] for ticker, info in TICKER_INFO.items()}
-    
-    processed_result = tool_result
-    if isinstance(tool_result, list):
-        processed_result = [
-            {**item, 'company_name': ticker_company_map.get(item.get('ticker'), item.get('ticker'))}
-            for item in tool_result
-        ]
-    elif isinstance(tool_result, dict) and 'ticker' in tool_result:
-        tool_result['company_name'] = ticker_company_map.get(tool_result['ticker'], tool_result['ticker'])
-        processed_result = tool_result
 
+    processed_result = tool_result_list
+    for tool_result in processed_result:
+        if isinstance(tool_result, list):
+            tool_result = [
+                {**item, 'company_name': ticker_company_map.get(item.get('ticker'), item.get('ticker'))}
+                for item in tool_result
+            ]
+        elif isinstance(tool_result, dict) and 'ticker' in tool_result:
+            tool_result['company_name'] = ticker_company_map.get(tool_result['ticker'], tool_result['ticker'])
 
     system_prompt = """
     당신은 친절하고 유용한 금융 AI 비서입니다. 당신의 목표는 제공된 데이터에만 근거하여 정확하고 이해하기 쉬운 답변을 한국어로 제공하는 것입니다.

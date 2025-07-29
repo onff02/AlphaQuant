@@ -38,263 +38,264 @@ async def handle_agent_query(request: Request):
 
     try:
         # 1. 의도 분석
-        intent_data = analyze_intent_with_llm(user_query)
-        intent = intent_data.get("intent")
-        params = intent_data.get("params", {})
-        print(f"Intent Analysis Result: {intent_data}")
+        intent_data_list = analyze_intent_with_llm(user_query)
+        print("intent_data_list", intent_data_list)
+        tool_result_list = []
+        for intent_data in intent_data_list:
+            intent = intent_data.get("intent")
+            params = intent_data.get("params", {})
+            print(f"Intent Analysis Result: {intent_data}")
 
-        # 2. 도구 실행
-        tool_result = None
-        if intent == "get_price":
-            company_name = params.get("company_name")
-            if company_name and company_name in COMPANY_NAME_TO_TICKER:
-                params['ticker'] = COMPANY_NAME_TO_TICKER[company_name]
-                tool_result = get_price_on_date(params['ticker'], params['date'])
-            else:
-                return JSONResponse(content={'answer': f"'{company_name}'에 해당하는 종목을 찾을 수 없습니다."})
+            # 2. 도구 실행
+            tool_result = None
+            if intent == "get_price":
+                company_name = params.get("company_name")
+                if company_name and company_name in COMPANY_NAME_TO_TICKER:
+                    params['ticker'] = COMPANY_NAME_TO_TICKER[company_name]
+                    tool_result = get_price_on_date(params['ticker'], params['date'])
+                else:
+                    return JSONResponse(content={'answer': f"'{company_name}'에 해당하는 종목을 찾을 수 없습니다."})
 
-        elif intent == "find_price_change":
-            tool_result = find_price_change_stocks(
-                date=params['date'],
-                top_n=int(params.get('number_1', 5)),
-                change_type=params.get('change_type', 'increase'),
-                percentage_threshold=float(params.get('number_2', 0.0)),
-                market=params.get('market')
-            )
-        
-        elif intent == "find_ma_crossover":
-            tool_result = find_ma_crossover_stocks(
-                date=params['date'],
-                ma_period=int(params.get('number_1', 50)),
-                percentage_threshold=float(params.get('number_2', 0.0)),
-                top_n=int(params.get('number_3', 5)),
-                market=params.get('market')
-            )
-
-        elif intent == "find_rsi_stocks":
-            tool_result = find_rsi_stocks(
-                date=params['date'],
-                rsi_threshold=int(params.get('number_1', 70)),
-                condition=params.get('condition', 'over'),
-                top_n=int(params.get('number_2', 5)),
-                market=params.get('market')
-            )
-
-        elif intent == "find_volume_surge":
-            tool_result = find_volume_surge_stocks(
-                date=params['date'],
-                period=int(params.get('number_1', 20)),
-                surge_rate=int(params.get('number_2', 500)),
-                top_n=int(params.get('number_3', 5)),
-                market=params.get('market')
-            )
-        
-        elif intent == "find_stocks_above_ma":
-            tool_result = find_stocks_above_ma(
-                date=params['date'],
-                ma_period=int(params['number_1']),
-                top_n=int(params.get('number_2', 10)),
-                percentage_above=float(params.get('number_3', 0.0)), # 개선된 파라미터
-                market=params.get('market')
-            )
-        
-        elif intent == "find_ma_cross_signal":
-            tool_result = find_ma_cross_signal(
-                date=params['date'],
-                short_ma=int(params['number_1']),
-                long_ma=int(params['number_2']),
-                cross_type=params['cross_type'],
-                top_n=int(params.get('number_3', 5)),
-                market=params.get('market')
-            )
-        
-        # --- 신규 도구 실행 로직 추가 ---
-        elif intent == "find_bollinger_band_touch":
-            tool_result = find_bollinger_band_touch_stocks(
-                date=params['date'],
-                band=params.get('band', 'upper'),
-                top_n=int(params.get('number_1', 10)),
-                market=params.get('market')
-            )
-            
-        elif intent == "count_cross_signal_period":
-            company_name = params.get("company_name")
-            if company_name and company_name in COMPANY_NAME_TO_TICKER:
-                ticker = COMPANY_NAME_TO_TICKER[company_name]
-                tool_result = count_cross_signal_period(
-                    ticker=ticker,
-                    start_date=params['start_date'],
-                    end_date=params['end_date'],
-                    cross_type=params['cross_type'],
-                    short_ma=int(params.get('number_1', 5)),
-                    long_ma=int(params.get('number_2', 20))
+            elif intent == "find_price_change":
+                tool_result = find_price_change_stocks(
+                    date=params['date'],
+                    top_n=int(params.get('number_1', 5)),
+                    change_type=params.get('change_type', 'increase'),
+                    percentage_threshold=float(params.get('number_2', 0.0)),
+                    market=params.get('market')
                 )
-            else:
-                 return JSONResponse(content={'answer': f"'{company_name}'에 해당하는 종목을 찾을 수 없습니다."})
-
-        elif intent == "find_daily_change":
-            tool_result = find_stocks_by_daily_change(
-                date=params['date'],
-                change_type=params.get('change_type'),
-                market=params.get('market')
-            )
-
-        elif intent == "find_price_range":
-            tool_result = find_stocks_by_price_range(
-                date=params['date'],
-                min_price=int(params['number_1']),
-                max_price=int(params.get('number_2')) if params.get('number_2') else None,
-                market=params.get('market')
-            )
             
-        elif intent == "find_volume_surge_vs_yesterday":
-            tool_result = find_stocks_by_volume_surge_vs_yesterday(
-                date=params['date'],
-                threshold_percent=float(params.get('number_1', 200.0)),
-                market=params.get('market')
-            )
+            elif intent == "find_ma_crossover":
+                tool_result = find_ma_crossover_stocks(
+                    date=params['date'],
+                    ma_period=int(params.get('number_1', 50)),
+                    percentage_threshold=float(params.get('number_2', 0.0)),
+                    top_n=int(params.get('number_3', 5)),
+                    market=params.get('market')
+                )
 
-        elif intent == "find_absolute_volume":
-            tool_result = find_stocks_by_absolute_volume(
-                date=params['date'],
-                min_volume=int(params['number_1']),
-                market=params.get('market')
-            )
+            elif intent == "find_rsi_stocks":
+                tool_result = find_rsi_stocks(
+                    date=params['date'],
+                    rsi_threshold=int(params.get('number_1', 70)),
+                    condition=params.get('condition', 'over'),
+                    top_n=int(params.get('number_2', 5)),
+                    market=params.get('market')
+                )
 
-        elif intent == "find_increase_and_volume":
-            tool_result = find_stocks_by_increase_and_volume(
-                date=params['date'],
-                market=params.get('market')
-            )
-        elif intent == "get_stock_price":
-            tool_result = get_stock_price(
-                ticker=COMPANY_NAME_TO_TICKER[params["company_name"]],
-                date=params["date"],
-                price_type=params["price_type"].lower()      # open / close / high / low
-            )
-
-        elif intent == "get_stock_change_rate":
-            tool_result = get_stock_change_rate(
-                ticker=COMPANY_NAME_TO_TICKER[params["company_name"]],
-                date=params["date"]
-            )
-
-        elif intent == "get_market_index":
-            # index_name 예: "KOSPI", "KOSDAQ"
-            index_symbol = "^KS11" if params["index_name"].upper() == "KOSPI" else "^KQ11"
-            tool_result = get_market_index(
-                index_symbol=index_symbol,
-                date=params["date"]
-            )
-
-        elif intent == "get_transaction_amount":
-            tool_result = get_transaction_amount(
-                date=params["date"],
-                market=params.get("market")      # None이면 전체
-            )
-
-        elif intent == "get_traded_stock_count":
-            tool_result = get_traded_stock_count(
-                date=params["date"],
-                market=params.get("market")   # "KOSPI" 또는 "KOSDAQ"
-            )
-
-        elif intent == "get_rising_stock_count":
-            tool_result = get_rising_stock_count(
-                date=params["date"],
-                market=params.get("market")
-            )
-
-        elif intent == "get_falling_stock_count":
-            tool_result = get_falling_stock_count(
-                date=params["date"],
-                market=params.get("market")
-            )
-
-        elif intent == "get_top_n_by_change":
-            tool_result = get_top_n_by_change(
-                date=params["date"],
-                change_type=params.get("change_type", "rise"),   # "rise" 또는 "fall"
-                n=int(params.get("number_1", 10)),                # TOP-N 값
-                market=params.get("market")                       # KOSPI/KOSDAQ 선택적 필터
-            )
-
-        elif intent == "get_top_n_by_volume":
-            tool_result = get_top_n_by_volume(
-                date=params["date"],
-                n=int(params.get("number_1", 10))
-            )
-
-        elif intent == "get_top_n_by_price":
-            tool_result = get_top_n_by_price(
-                date=params["date"],
-                n=int(params.get("number_1", 10)),
-                market=params.get("market")      # KOSPI/KOSDAQ
-            )
-        # … 앞부분 생략 …
-
-        elif intent == "compare_two_stocks":
-            tool_result = compare_two_stocks(
-                date=params["date"],
-                company_a=params["company_a"],
-                company_b=params["company_b"],
-                metric=params.get("metric", "close")       # close|volume|change_pct|market_cap
-    )
-
-        elif intent == "compare_market_index":
-            tool_result = compare_market_index(
-                date=params["date"]
-            )
-
-        elif intent == "compare_market_change_rate":
-            tool_result = compare_market_change_rate(
-                date=params["date"]
-            )
-
-        elif intent == "is_stock_change_above_market":
-            tool_result = is_stock_change_above_market(
-                date=params["date"],
-                company_name=params["company_name"],
-                market=params.get("market")               # 선택적
-            )
-
-        elif intent == "get_stock_volume_rank":
-            tool_result = get_stock_volume_rank(
-                date=params["date"],
-                company_name=params["company_name"],
-                market=params.get("market")               # 선택적
-            )
-
-        elif intent == "get_stock_volume_share":
-            tool_result = get_stock_volume_share(
-                date=params["date"],
-                company_name=params["company_name"],
-                market=params.get("market")               # 선택적
-            )
-
-        elif intent == "get_top_n_by_price":
-            tool_result = get_top_n_by_price(
-                date=params["date"],
-                n=int(params.get("number_1", 10)),        # 상위 N개
-                market=params.get("market")               # KOSPI|KOSDAQ (선택)
-            )
-
-# … 이후 기존 다른 intent 매핑 …
-
+            elif intent == "find_volume_surge":
+                tool_result = find_volume_surge_stocks(
+                    date=params['date'],
+                    period=int(params.get('number_1', 20)),
+                    surge_rate=int(params.get('number_2', 500)),
+                    top_n=int(params.get('number_3', 5)),
+                    market=params.get('market')
+                )
             
-        elif intent == "ambiguous_query":
-            reason = params.get('reason', "질문이 모호합니다.")
-            final_answer = f"질문을 더 명확하게 해주시겠어요? ({reason})"
-            return JSONResponse(content={'answer': final_answer})
+            elif intent == "find_stocks_above_ma":
+                tool_result = find_stocks_above_ma(
+                    date=params['date'],
+                    ma_period=int(params['number_1']),
+                    top_n=int(params.get('number_2', 10)),
+                    percentage_above=float(params.get('number_3', 0.0)), # 개선된 파라미터
+                    market=params.get('market')
+                )
+            
+            elif intent == "find_ma_cross_signal":
+                tool_result = find_ma_cross_signal(
+                    date=params['date'],
+                    short_ma=int(params['number_1']),
+                    long_ma=int(params['number_2']),
+                    cross_type=params['cross_type'],
+                    top_n=int(params.get('number_3', 5)),
+                    market=params.get('market')
+                )
+            
+            # --- 신규 도구 실행 로직 추가 ---
+            elif intent == "find_bollinger_band_touch":
+                tool_result = find_bollinger_band_touch_stocks(
+                    date=params['date'],
+                    band=params.get('band', 'upper'),
+                    top_n=int(params.get('number_1', 10)),
+                    market=params.get('market')
+                )
+                
+            elif intent == "count_cross_signal_period":
+                company_name = params.get("company_name")
+                if company_name and company_name in COMPANY_NAME_TO_TICKER:
+                    ticker = COMPANY_NAME_TO_TICKER[company_name]
+                    tool_result = count_cross_signal_period(
+                        ticker=ticker,
+                        start_date=params['start_date'],
+                        end_date=params['end_date'],
+                        cross_type=params['cross_type'],
+                        short_ma=int(params.get('number_1', 5)),
+                        long_ma=int(params.get('number_2', 20))
+                    )
+                else:
+                    return JSONResponse(content={'answer': f"'{company_name}'에 해당하는 종목을 찾을 수 없습니다."})
 
-        else: # unknown
-            final_answer = "죄송합니다. 질문의 의도를 파악하지 못했습니다. 더 명확하게 질문해주시겠어요?"
-            return JSONResponse(content={'answer': final_answer})
+            elif intent == "find_daily_change":
+                tool_result = find_stocks_by_daily_change(
+                    date=params['date'],
+                    change_type=params.get('change_type'),
+                    market=params.get('market')
+                )
 
-        print(f"Tool Execution Result: {tool_result}")
+            elif intent == "find_price_range":
+                tool_result = find_stocks_by_price_range(
+                    date=params['date'],
+                    min_price=int(params['number_1']),
+                    max_price=int(params.get('number_2')) if params.get('number_2') else None,
+                    market=params.get('market')
+                )
+                
+            elif intent == "find_volume_surge_vs_yesterday":
+                tool_result = find_stocks_by_volume_surge_vs_yesterday(
+                    date=params['date'],
+                    threshold_percent=float(params.get('number_1', 200.0)),
+                    market=params.get('market')
+                )
+
+            elif intent == "find_absolute_volume":
+                tool_result = find_stocks_by_absolute_volume(
+                    date=params['date'],
+                    min_volume=int(params['number_1']),
+                    market=params.get('market')
+                )
+
+            elif intent == "find_increase_and_volume":
+                tool_result = find_stocks_by_increase_and_volume(
+                    date=params['date'],
+                    market=params.get('market')
+                )
+            elif intent == "get_stock_price":
+                tool_result = get_stock_price(
+                    ticker=COMPANY_NAME_TO_TICKER[params["company_name"]],
+                    date=params["date"],
+                    price_type=params["price_type"].lower()      # open / close / high / low
+                )
+
+            elif intent == "get_stock_change_rate":
+                tool_result = get_stock_change_rate(
+                    ticker=COMPANY_NAME_TO_TICKER[params["company_name"]],
+                    date=params["date"]
+                )
+
+            elif intent == "get_market_index":
+                # index_name 예: "KOSPI", "KOSDAQ"
+                index_symbol = "^KS11" if params["index_name"].upper() == "KOSPI" else "^KQ11"
+                tool_result = get_market_index(
+                    index_symbol=index_symbol,
+                    date=params["date"]
+                )
+
+            elif intent == "get_transaction_amount":
+                tool_result = get_transaction_amount(
+                    date=params["date"],
+                    market=params.get("market")      # None이면 전체
+                )
+
+            elif intent == "get_traded_stock_count":
+                tool_result = get_traded_stock_count(
+                    date=params["date"],
+                    market=params.get("market")   # "KOSPI" 또는 "KOSDAQ"
+                )
+
+            elif intent == "get_rising_stock_count":
+                tool_result = get_rising_stock_count(
+                    date=params["date"],
+                    market=params.get("market")
+                )
+
+            elif intent == "get_falling_stock_count":
+                tool_result = get_falling_stock_count(
+                    date=params["date"],
+                    market=params.get("market")
+                )
+
+            elif intent == "get_top_n_by_change":
+                tool_result = get_top_n_by_change(
+                    date=params["date"],
+                    change_type=params.get("change_type", "rise"),   # "rise" 또는 "fall"
+                    n=int(params.get("number_1", 10)),                # TOP-N 값
+                    market=params.get("market")                       # KOSPI/KOSDAQ 선택적 필터
+                )
+
+            elif intent == "get_top_n_by_volume":
+                tool_result = get_top_n_by_volume(
+                    date=params["date"],
+                    n=int(params.get("number_1", 10))
+                )
+
+            elif intent == "get_top_n_by_price":
+                tool_result = get_top_n_by_price(
+                    date=params["date"],
+                    n=int(params.get("number_1", 10)),
+                    market=params.get("market")      # KOSPI/KOSDAQ
+                )
+            # … 앞부분 생략 …
+
+            elif intent == "compare_two_stocks":
+                tool_result = compare_two_stocks(
+                    date=params["date"],
+                    company_a=params["company_a"],
+                    company_b=params["company_b"],
+                    metric=params.get("metric", "close")       # close|volume|change_pct|market_cap
+        )
+
+            elif intent == "compare_market_index":
+                tool_result = compare_market_index(
+                    date=params["date"]
+                )
+
+            elif intent == "compare_market_change_rate":
+                tool_result = compare_market_change_rate(
+                    date=params["date"]
+                )
+
+            elif intent == "is_stock_change_above_market":
+                tool_result = is_stock_change_above_market(
+                    date=params["date"],
+                    company_name=params["company_name"],
+                    market=params.get("market")               # 선택적
+                )
+
+            elif intent == "get_stock_volume_rank":
+                tool_result = get_stock_volume_rank(
+                    date=params["date"],
+                    company_name=params["company_name"],
+                    market=params.get("market")               # 선택적
+                )
+
+            elif intent == "get_stock_volume_share":
+                tool_result = get_stock_volume_share(
+                    date=params["date"],
+                    company_name=params["company_name"],
+                    market=params.get("market")               # 선택적
+                )
+
+            elif intent == "get_top_n_by_price":
+                tool_result = get_top_n_by_price(
+                    date=params["date"],
+                    n=int(params.get("number_1", 10)),        # 상위 N개
+                    market=params.get("market")               # KOSPI|KOSDAQ (선택)
+                )
+
+            elif intent == "ambiguous_query":
+                reason = params.get('reason', "질문이 모호합니다.")
+                final_answer = f"질문을 더 명확하게 해주시겠어요? ({reason})"
+                return JSONResponse(content={'answer': final_answer})
+
+            else: # unknown
+                final_answer = "죄송합니다. 질문의 의도를 파악하지 못했습니다. 더 명확하게 질문해주시겠어요?"
+                return JSONResponse(content={'answer': final_answer})
+
+            print(f"Tool Execution Result: {tool_result}")
+            tool_result_list.append(tool_result)
 
         # 3. 답변 생성
-        final_answer = generate_final_answer_with_llm(user_query, tool_result, intent_data)
+        final_answer = generate_final_answer_with_llm(user_query, tool_result_list, intent_data_list)
         return JSONResponse(content={'answer': final_answer})
 
     except HTTPException as e:
