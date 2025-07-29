@@ -141,7 +141,8 @@ def find_rsi_stocks(date: str, top_n: int = 5, rsi_threshold: int = 70, conditio
 
 def find_volume_surge_stocks(date: str, top_n: int = 5, period: int = 20, surge_rate: int = 500, market: str | None = None) -> list[dict] | None:
     try:
-        start_date = (pd.to_datetime(date) - pd.Timedelta(days=period + 10)).strftime('%Y-%m-%d')
+        # 이동평균 계산을 위해 충분한 데이터를 로드합니다.
+        start_date = (pd.to_datetime(date) - pd.Timedelta(days=period + 40)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
         all_data = get_all_tickers_data(start_date, end_date, market)
 
@@ -152,17 +153,25 @@ def find_volume_surge_stocks(date: str, top_n: int = 5, period: int = 20, surge_
         for ticker, df in all_data.items():
             if len(df) < period: continue
             
-            df[f'Volume_MA{period}'] = df['Volume'].rolling(window=period).mean()
+            # --- [수정된 부분] ---
+            # 오늘 거래량을 제외한 과거 'period'일의 이동평균을 계산하기 위해 .shift(1)을 추가합니다.
+            df[f'Volume_MA{period}'] = df['Volume'].shift(1).rolling(window=period).mean()
 
             if actual_date in df.index:
                 volume = float(df.loc[actual_date, 'Volume'])
                 volume_ma = float(df.loc[actual_date, f'Volume_MA{period}'])
                 
+                # 이동평균값이 유효하고 0보다 클 때만 계산
                 if not pd.isna(volume_ma) and volume_ma > 0:
                     current_surge_rate = (volume / volume_ma) * 100
                     if current_surge_rate >= surge_rate:
-                        surge_stocks.append({"ticker": ticker, "surge_rate": round(current_surge_rate, 2), "volume": int(volume)})
+                        surge_stocks.append({
+                            "ticker": ticker, 
+                            "surge_rate": round(current_surge_rate, 2), 
+                            "volume": int(volume)
+                        })
 
+        # 급증률이 높은 순서대로 정렬하여 상위 n개 반환
         sorted_list = sorted(surge_stocks, key=lambda x: x['surge_rate'], reverse=True)
         return sorted_list[:top_n]
     except Exception as e:
