@@ -70,8 +70,8 @@ def analyze_intent_with_llm(user_query: str) -> dict:
     2.  **의도 분해**: 사용자의 질문에 여러 조건이나 요청이 포함된 경우, 각 요청을 별개의 `intent` 객체로 분리하여 "리스트"에 담아주세요.
     3.  **날짜 처리**: '오늘', '어제'와 같은 상대적인 시간 표현은 아래 명시된 오늘 날짜를 기준으로 절대적인 날짜(YYYY-MM-DD)로 변환해야 합니다.
     4.  **주석 금지**: JSON 출력에는 절대로 주석(`//` 또는 `/* */`)을 포함하지 마세요.
-    5.  **출력 형태**: 출력은 반드시 JSON이어야 하며, "response"라는 키를 포함해야 합니다. 이 키의 값은 `intent` 객체들의 리스트여야 합니다.
-    6.  **모호한 질문 처리**: 질문이 모호하거나 명확하지 않은 경우, `ambiguous_query` intent를 사용하여 이유를 설명해야 합니다.
+    5.  **모호한 질문 처리**: 질문이 모호하거나 명확하지 않은 경우, `ambiguous_query` intent를 사용하여 이유를 설명해야 합니다.
+    6.  **출력 형태**: 출력은 반드시 JSON이어야 하며, !!반드시!! "response"라는 키를 포함해야 합니다. 이 키의 값은 `intent` 객체들의 리스트여야 합니다.
         ```json
         {{
             "response": [
@@ -243,7 +243,9 @@ def analyze_intent_with_llm(user_query: str) -> dict:
     - 질문: "2025-01-20의 종가를 보여줘"
         ```json
         {{
-            "response": [{{ "intent": "ambiguous_query", "params": {{ "reason": "특정 종목명이 명시되지 않았습니다." }} }}]
+            "response": [
+                {{ "intent": "ambiguous_query", "params": {{ "reason": "특정 종목명이 명시되지 않았습니다." }} }}
+            ]
         }}
         ```
     """
