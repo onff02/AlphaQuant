@@ -312,17 +312,16 @@ def find_bollinger_band_touch_stocks(date: str, top_n: int = 10, band: str = 'up
             df['LowerBand'] = df['MA20'] - (df['STD20'] * std)
 
             if actual_date in df.index:
-                high_price = float(df.loc[actual_date, 'High'])
-                low_price = float(df.loc[actual_date, 'Low'])
+                close_price = float(df.loc[actual_date, 'Close'])
                 upper_band = float(df.loc[actual_date, 'UpperBand'])
                 lower_band = float(df.loc[actual_date, 'LowerBand'])
 
-                if not pd.isna(upper_band) and band == 'upper' and high_price >= upper_band:
-                    result_stocks.append({"ticker": ticker, "high_price": high_price, "upper_band": round(upper_band, 2)})
-                elif not pd.isna(lower_band) and band == 'lower' and low_price <= lower_band:
-                    result_stocks.append({"ticker": ticker, "low_price": low_price, "lower_band": round(lower_band, 2)})
+                if not pd.isna(upper_band) and band == 'upper' and close_price >= upper_band:
+                    result_stocks.append({"ticker": ticker, "high_price": close_price, "upper_band": round(upper_band, 2)})
+                elif not pd.isna(lower_band) and band == 'lower' and close_price <= lower_band:
+                    result_stocks.append({"ticker": ticker, "low_price": close_price, "lower_band": round(lower_band, 2)})
         
-        return result_stocks[:top_n]
+        return result_stocks
     except Exception as e:
         print(f"Error in find_bollinger_band_touch_stocks: {type(e).__name__} - {e}")
         return None
