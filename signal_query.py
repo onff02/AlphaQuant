@@ -62,7 +62,7 @@ def get_price_on_date(ticker: str, date: str) -> dict | None:
         print(f"Error in get_price_on_date: {type(e).__name__} - {e}")
     return None
 
-def find_price_change_stocks(date: str, top_n: int = 5, change_type: str = 'increase', percentage_threshold: float = 0.0, market: str | None = None) -> list[dict] | None:
+def find_price_change_stocks(date: str, top_n: int = 100, change_type: str = 'increase', percentage_threshold: float = 0.0, market: str | None = None) -> list[dict] | None:
     try:
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=10)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
@@ -97,7 +97,7 @@ def find_price_change_stocks(date: str, top_n: int = 5, change_type: str = 'incr
         print(f"Error in find_price_change_stocks: {type(e).__name__} - {e}")
         return None
 
-def find_rsi_stocks(date: str, top_n: int = 5, rsi_threshold: int = 70, condition: str = 'over', market: str | None = None) -> list[dict] | None:
+def find_rsi_stocks(date: str, top_n: int = 100, rsi_threshold: int = 70, condition: str = 'over', market: str | None = None) -> list[dict] | None:
     try:
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=30)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
@@ -105,8 +105,6 @@ def find_rsi_stocks(date: str, top_n: int = 5, rsi_threshold: int = 70, conditio
 
         actual_date = _find_actual_trading_day(date, all_data)
         if actual_date is None: return []
-
-        print("HERE", start_date, end_date, actual_date)
 
         rsi_stocks = []
         for ticker, df in all_data.items():
@@ -139,7 +137,7 @@ def find_rsi_stocks(date: str, top_n: int = 5, rsi_threshold: int = 70, conditio
         print(f"Error in find_rsi_stocks: {type(e).__name__} - {e}")
         return None
 
-def find_volume_surge_stocks(date: str, top_n: int = 5, period: int = 20, surge_rate: int = 500, market: str | None = None) -> list[dict] | None:
+def find_volume_surge_stocks(date: str, top_n: int = 100, period: int = 20, surge_rate: int = 500, market: str | None = None) -> list[dict] | None:
     try:
         # 이동평균 계산을 위해 충분한 데이터를 로드합니다.
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=period * 2 + 1)).strftime('%Y-%m-%d')
@@ -176,7 +174,7 @@ def find_volume_surge_stocks(date: str, top_n: int = 5, period: int = 20, surge_
         print(f"Error in find_volume_surge_stocks: {type(e).__name__} - {e}")
         return None
 
-def find_ma_crossover_stocks(date: str, top_n: int = 5, ma_period: int = 50, percentage_threshold: float = 0.0, market: str | None = None) -> list[dict] | None:
+def find_ma_crossover_stocks(date: str, top_n: int = 100, ma_period: int = 50, percentage_threshold: float = 0.0, market: str | None = None) -> list[dict] | None:
     try:
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=ma_period * 2 + 1)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
@@ -214,7 +212,7 @@ def find_ma_crossover_stocks(date: str, top_n: int = 5, ma_period: int = 50, per
         return None
 
 # --- [개선됨] 이동평균선 위에 있는 종목 (이격도 조건 추가) ---
-def find_stocks_above_ma(date: str, ma_period: int, top_n: int = 10, percentage_above: float = 0.0, market: str | None = None) -> list[dict] | None:
+def find_stocks_above_ma(date: str, ma_period: int, top_n: int = 100, percentage_above: float = 0.0, market: str | None = None) -> list[dict] | None:
     """[개선됨] 종가가 특정 이동평균선보다 특정 % 이상 위에 있는 종목을 찾습니다."""
     try:
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=ma_period * 2 + 1)).strftime('%Y-%m-%d')
@@ -249,7 +247,7 @@ def find_stocks_above_ma(date: str, ma_period: int, top_n: int = 10, percentage_
         print(f"Error in find_stocks_above_ma: {type(e).__name__} - {e}")
         return None
 
-def find_ma_cross_signal(date: str, short_ma: int, long_ma: int, cross_type: str, top_n: int = 5, market: str | None = None) -> list[dict] | None:
+def find_ma_cross_signal(date: str, short_ma: int, long_ma: int, cross_type: str, top_n: int = 100, market: str | None = None) -> list[dict] | None:
     try:
         # 충분한 데이터 확보 (장기 이평선 기준)
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=long_ma * 2 + 1)).strftime('%Y-%m-%d')
@@ -292,7 +290,7 @@ def find_ma_cross_signal(date: str, short_ma: int, long_ma: int, cross_type: str
         return None
 
 # --- [신규] 볼린저 밴드 터치 종목 검색 ---
-def find_bollinger_band_touch_stocks(date: str, top_n: int = 10, band: str = 'upper', window: int = 20, std: int = 2, market: str | None = None) -> list[dict] | None:
+def find_bollinger_band_touch_stocks(date: str, top_n: int = 100, band: str = 'upper', window: int = 20, std: int = 2, market: str | None = None) -> list[dict] | None:
     """볼린저 밴드 상단 또는 하단에 '고가' 또는 '저가'가 터치한 종목을 찾습니다."""
     try:
         start_date = (pd.to_datetime(date) - pd.Timedelta(days=window * 2 + 1)).strftime('%Y-%m-%d')
