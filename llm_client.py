@@ -267,8 +267,8 @@ def generate_final_answer_with_llm(user_query: str, tool_result_list: any, inten
 
     ticker_company_map = {ticker: info['company_name'] for ticker, info in TICKER_INFO.items()}
 
-    processed_result = tool_result_list
-    for tool_result in processed_result:
+    processed_result = []
+    for intent_data, tool_result in zip(intent_data_list, tool_result_list):
         if isinstance(tool_result, list):
             tool_result = [
                 {**item, 'company_name': ticker_company_map.get(item.get('ticker'), item.get('ticker'))}
@@ -276,6 +276,10 @@ def generate_final_answer_with_llm(user_query: str, tool_result_list: any, inten
             ]
         elif isinstance(tool_result, dict) and 'ticker' in tool_result:
             tool_result['company_name'] = ticker_company_map.get(tool_result['ticker'], tool_result['ticker'])
+        processed_result.append({
+            "intent": intent_data.get("intent"),
+            "result": tool_result
+        })
 
     system_prompt = """
     당신은 친절하고 유용한 금융 AI 비서입니다. 당신의 목표는 제공된 데이터에만 근거하여 정확하고 이해하기 쉬운 답변을 한국어로 제공하는 것입니다.
