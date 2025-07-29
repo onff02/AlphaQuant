@@ -142,7 +142,7 @@ def find_rsi_stocks(date: str, top_n: int = 5, rsi_threshold: int = 70, conditio
 def find_volume_surge_stocks(date: str, top_n: int = 5, period: int = 20, surge_rate: int = 500, market: str | None = None) -> list[dict] | None:
     try:
         # 이동평균 계산을 위해 충분한 데이터를 로드합니다.
-        start_date = (pd.to_datetime(date) - pd.Timedelta(days=period + 40)).strftime('%Y-%m-%d')
+        start_date = (pd.to_datetime(date) - pd.Timedelta(days=period * 2 + 1)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
         all_data = get_all_tickers_data(start_date, end_date, market)
 
@@ -178,7 +178,7 @@ def find_volume_surge_stocks(date: str, top_n: int = 5, period: int = 20, surge_
 
 def find_ma_crossover_stocks(date: str, top_n: int = 5, ma_period: int = 50, percentage_threshold: float = 0.0, market: str | None = None) -> list[dict] | None:
     try:
-        start_date = (pd.to_datetime(date) - pd.Timedelta(days=ma_period + 10)).strftime('%Y-%m-%d')
+        start_date = (pd.to_datetime(date) - pd.Timedelta(days=ma_period * 2 + 1)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
         all_data = get_all_tickers_data(start_date, end_date, market)
 
@@ -252,7 +252,7 @@ def find_stocks_above_ma(date: str, ma_period: int, top_n: int = 10, percentage_
 def find_ma_cross_signal(date: str, short_ma: int, long_ma: int, cross_type: str, top_n: int = 5, market: str | None = None) -> list[dict] | None:
     try:
         # 충분한 데이터 확보 (장기 이평선 기준)
-        start_date = (pd.to_datetime(date) - pd.Timedelta(days=long_ma + 10)).strftime('%Y-%m-%d')
+        start_date = (pd.to_datetime(date) - pd.Timedelta(days=long_ma * 2 + 1)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
         all_data = get_all_tickers_data(start_date, end_date, market)
 
