@@ -217,7 +217,7 @@ def find_ma_crossover_stocks(date: str, top_n: int = 5, ma_period: int = 50, per
 def find_stocks_above_ma(date: str, ma_period: int, top_n: int = 10, percentage_above: float = 0.0, market: str | None = None) -> list[dict] | None:
     """[개선됨] 종가가 특정 이동평균선보다 특정 % 이상 위에 있는 종목을 찾습니다."""
     try:
-        start_date = (pd.to_datetime(date) - pd.Timedelta(days=ma_period + 10)).strftime('%Y-%m-%d')
+        start_date = (pd.to_datetime(date) - pd.Timedelta(days=ma_period * 2 + 1)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
         all_data = get_all_tickers_data(start_date, end_date, market)
 
