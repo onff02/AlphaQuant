@@ -288,7 +288,7 @@ def find_ma_cross_signal(date: str, short_ma: int, long_ma: int, cross_type: str
 def find_bollinger_band_touch_stocks(date: str, top_n: int = 10, band: str = 'upper', window: int = 20, std: int = 2, market: str | None = None) -> list[dict] | None:
     """볼린저 밴드 상단 또는 하단에 '고가' 또는 '저가'가 터치한 종목을 찾습니다."""
     try:
-        start_date = (pd.to_datetime(date) - pd.Timedelta(days=window + 10)).strftime('%Y-%m-%d')
+        start_date = (pd.to_datetime(date) - pd.Timedelta(days=window * 2 + 1)).strftime('%Y-%m-%d')
         end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
         all_data = get_all_tickers_data(start_date, end_date, market)
 
