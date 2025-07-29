@@ -319,7 +319,7 @@ def find_bollinger_band_touch_stocks(date: str, top_n: int = 100, band: str = 'u
                 elif not pd.isna(lower_band) and band == 'lower' and close_price <= lower_band:
                     result_stocks.append({"ticker": ticker, "low_price": close_price, "lower_band": round(lower_band, 2)})
         
-        return result_stocks
+        return result_stocks[:top_n]
     except Exception as e:
         print(f"Error in find_bollinger_band_touch_stocks: {type(e).__name__} - {e}")
         return None
