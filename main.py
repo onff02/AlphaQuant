@@ -59,7 +59,7 @@ async def handle_agent_query(request: Request):
             elif intent == "find_price_change":
                 tool_result = find_price_change_stocks(
                     date=params['date'],
-                    top_n=int(params.get('number_1', 5)),
+                    top_n=int(params.get('number_1', 100)),
                     change_type=params.get('change_type', 'increase'),
                     percentage_threshold=float(params.get('number_2', 0.0)),
                     market=params.get('market')
@@ -70,7 +70,7 @@ async def handle_agent_query(request: Request):
                     date=params['date'],
                     ma_period=int(params.get('number_1', 50)),
                     percentage_threshold=float(params.get('number_2', 0.0)),
-                    top_n=int(params.get('number_3', 5)),
+                    top_n=int(params.get('number_3', 100)),
                     market=params.get('market')
                 )
 
@@ -79,7 +79,7 @@ async def handle_agent_query(request: Request):
                     date=params['date'],
                     rsi_threshold=int(params.get('number_1', 70)),
                     condition=params.get('condition', 'over'),
-                    top_n=int(params.get('number_2', 5)),
+                    top_n=int(params.get('number_2', 100)),
                     market=params.get('market')
                 )
 
@@ -88,7 +88,7 @@ async def handle_agent_query(request: Request):
                     date=params['date'],
                     period=int(params.get('number_1', 20)),
                     surge_rate=int(params.get('number_2', 500)),
-                    top_n=int(params.get('number_3', 5)),
+                    top_n=int(params.get('number_3', 100)),
                     market=params.get('market')
                 )
             
@@ -96,7 +96,7 @@ async def handle_agent_query(request: Request):
                 tool_result = find_stocks_above_ma(
                     date=params['date'],
                     ma_period=int(params['number_1']),
-                    top_n=int(params.get('number_2', 10)),
+                    top_n=int(params.get('number_2', 100)),
                     percentage_above=float(params.get('number_3', 0.0)), # 개선된 파라미터
                     market=params.get('market')
                 )
@@ -107,7 +107,7 @@ async def handle_agent_query(request: Request):
                     short_ma=int(params['number_1']),
                     long_ma=int(params['number_2']),
                     cross_type=params['cross_type'],
-                    top_n=int(params.get('number_3', 5)),
+                    top_n=int(params.get('number_3', 100)),
                     market=params.get('market')
                 )
             
@@ -116,7 +116,7 @@ async def handle_agent_query(request: Request):
                 tool_result = find_bollinger_band_touch_stocks(
                     date=params['date'],
                     band=params.get('band', 'upper'),
-                    top_n=int(params.get('number_1', 10)),
+                    top_n=int(params.get('number_1', 100)),
                     market=params.get('market')
                 )
                 
