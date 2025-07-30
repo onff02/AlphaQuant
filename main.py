@@ -63,13 +63,22 @@ async def handle_agent_query(
                     return JSONResponse(content={'answer': f"'{company_name}'에 해당하는 종목을 찾을 수 없습니다."})
 
             elif intent == "find_price_change":
-                tool_result = find_price_change_stocks(
+                # 1. 함수의 결과를 'results_list' 변수에 먼저 할당합니다.
+                results_list = find_price_change_stocks(
                     date=params['date'],
                     top_n=int(params.get('number_1', 100)),
                     change_type=params.get('change_type', 'increase'),
                     percentage_threshold=float(params.get('number_2', 0.0)),
                     market=params.get('market')
                 )
+                
+                # 2. 할당된 변수를 사용하여 내용을 확인하고 tool_result를 생성합니다.
+                if results_list is None:
+                    results_list = []
+                tool_result = {
+                    "total_count": len(results_list),
+                    "results": results_list
+                }
             
             elif intent == "find_ma_crossover":
                 tool_result = find_ma_crossover_stocks(
@@ -172,10 +181,12 @@ async def handle_agent_query(
                     return JSONResponse(content={'answer': f"'{company_name}'에 해당하는 종목을 찾을 수 없습니다."})
 
             elif intent == "find_daily_change":
-                tool_result = find_stocks_by_daily_change(
+                tool_result = find_price_change_stocks(
                     date=params['date'],
                     change_type=params.get('change_type'),
-                    market=params.get('market')
+                    market=params.get('market'),
+                    percentage_threshold=0.0,  # 등락률 기준을 0으로 설정
+                    top_n=100
                 )
 
             elif intent == "find_price_range":
@@ -187,10 +198,12 @@ async def handle_agent_query(
                 )
                 
             elif intent == "find_volume_surge_vs_yesterday":
-                tool_result = find_stocks_by_volume_surge_vs_yesterday(
+                tool_result = find_volume_change_stocks( # 함수 이름 변경
                     date=params['date'],
-                    threshold_percent=float(params.get('number_1', 200.0)),
-                    market=params.get('market')
+                    change_type='increase', # 'increase' 타입으로 고정
+                    percentage_threshold=float(params.get('number_1', 100.0)),
+                    market=params.get('market'),
+                    top_n=100
                 )
 
             elif intent == "find_absolute_volume":
@@ -200,19 +213,24 @@ async def handle_agent_query(
                     market=params.get('market')
                 )
 
-            elif intent == "find_increase_and_volume":
-                tool_result = find_stocks_by_increase_and_volume(
+            elif intent == "find_volume_change":
+                tool_result = find_volume_change_stocks(
                     date=params['date'],
+                    top_n=int(params.get('top_n', 100)),
+                    change_type=params.get('change_type', 'increase'),
+                    percentage_threshold=float(params.get('percentage_threshold', 0.0)),
                     market=params.get('market')
                 )
-            
-            # [신규 추가] 등락률/거래량 동시 조건 검색
-            elif intent == "find_stocks_by_price_and_volume_change":
-                tool_result = find_stocks_by_price_and_volume_change(
+
+            elif intent == "find_stocks_by_combined_conditions":
+                tool_result = find_stocks_by_combined_conditions(
                     date=params['date'],
-                    number_1=float(params.get('number_1', 0.0)), # 최소 등락률
-                    number_2=float(params.get('number_2', 0.0)), # 최소 거래량 증가율
-                    market=params.get('market')
+                    price_change_type=params['price_change_type'],
+                    price_threshold=float(params['price_threshold']),
+                    volume_change_type=params['volume_change_type'],
+                    volume_threshold=float(params['volume_threshold']),
+                    market=params.get('market'),
+                    top_n=int(params.get('top_n', 50))
                 )
 
             # [신규 추가] 개별 종목 요약 정보 조회

@@ -126,16 +126,21 @@ def analyze_intent_with_llm(user_query: str, hyperclova_api_key: str, request_id
         - `date` (문자열, 필수), `market` (문자열, 선택), `number_1` (정수, 필수, 최소거래량)
     - `find_volume_surge_vs_yesterday`: **전일 대비** 거래량 증가율이 특정 기준 이상인 종목을 찾습니다.
         - `date` (문자열, 필수), `market` (문자열, 선택), `number_1` (실수, 필수, 최소증가율%)
-    - `find_increase_and_volume`: **전일 대비** 주가가 상승하고 거래량도 증가한 종목을 찾습니다.
-        - `date` (문자열, 필수), `market` (문자열, 선택)
-    - `find_stocks_by_price_and_volume_change`: 전일 대비 등락률과 거래량 증가율이 모두 특정 기준 이상인 종목을 찾습니다.
-        - `date` (문자열, 필수), `market` (문자열, 선택), `number_1` (실수, 필수, 최소등락률%), `number_2` (실수, 필수, 최소거래량증가율%)
+    - `find_volume_change`: 전일 종가 대비 거래량 변화율이 특정 조건을 만족하는 종목 검색
+        - `date` (문자열), `change_type` ("increase"|"decrease"), `percentage_threshold` (실수), `market` (선택), `top_n` (선택)
+    - `find_stocks_by_combined_conditions`: 등락률과 거래량 변화율 조건을 모두 만족하는 종목 검색
+        - `date` (문자열, 필수)
+        - `price_change_type` (문자열, 필수, "increase"|"decrease")
+        - `price_threshold` (실수, 필수)
+        - `volume_change_type` (문자열, 필수, "increase"|"decrease")
+        - `volume_threshold` (실수, 필수)
+        - `market` (문자열, 선택), `top_n` (정수, 선택)
+    - `get_stock_summary`: 개별 종목의 일간 요약 정보를 조회합니다.
+        - `company_name` (문자열, 필수), `date` (문자열, 필수), `market` (문자열, 선택)
 
     # Single Stock/Market Queries
     - `get_price`: (단순 조회용) 특정 날짜의 주식 종가를 조회합니다.
         - `company_name` (문자열, 필수), `date` (문자열, 필수)
-    - `get_stock_summary`: 개별 종목의 일간 요약 정보를 조회합니다.
-        - `company_name` (문자열, 필수), `date` (문자열, 필수), `market` (문자열, 선택)
     - `get_stock_price`: 특정 날짜의 시가·종가·고가·저가 중 하나 조회  
         - `company_name` (문자열, 필수)  예: "삼성전자"  
         - `date`         (문자열, 필수, YYYY-MM-DD)  
@@ -291,7 +296,23 @@ def analyze_intent_with_llm(user_query: str, hyperclova_api_key: str, request_id
       ```json
         {{ 
             "response": [
-                {{ "intent": "find_increase_and_volume", "params": {{ "date": "{{datetime.date.today().strftime('%Y-%m-%d')}}" }} }}
+                {{ "intent": "find_stocks_by_combined_conditions", "params": {{ "date": "{{datetime.date.today().strftime('%Y-%m-%d')}}", "price_change_type": "increase", "price_threshold": 0.0, "volume_change_type": "increase", "volume_threshold": 0.0 }} }}
+            ]
+        }}
+      ```
+    - 질문: "삼성전자 어제 주가 요약해줘"
+      ```json
+        {{ 
+            "response": [
+                {{ "intent": "get_stock_summary", "params": {{ "company_name": "삼성전자", "date": "2025-07-29"}} }}
+            ]
+        }}
+      ```
+    - 질문: "오늘 거래량이 50% 이상 감소한 코스닥 종목 보여줘"
+      ```json
+        {{ 
+            "response": [
+                {{ "intent": "find_volume_change", "params": {{ "date": "2025-07-30", "change_type": "decrease", "percentage_threshold": 50.0, "market": "KOSDAQ" }} }}
             ]
         }}
       ```
@@ -321,7 +342,8 @@ def analyze_intent_with_llm(user_query: str, hyperclova_api_key: str, request_id
 
     try:
         llm_response = call_hyperclova(messages, hyperclova_api_key, request_id)
-        json_match = re.search(r'\{.*\}', llm_response, re.DOTALL)
+        cleaned_response = re.sub(r',\s*([}\]])', r'\1', llm_response)
+        json_match = re.search(r'\{.*\}', cleaned_response, re.DOTALL)
         if not json_match:
             raise ValueError("LLM response does not contain a valid JSON object.")
 
@@ -344,13 +366,28 @@ def generate_final_answer_with_llm(user_query: str, tool_result_list: any, inten
 
     processed_result = []
     for intent_data, tool_result in zip(intent_data_list, tool_result_list):
-        if isinstance(tool_result, list):
-            tool_result = [
-                {**item, 'company_name': ticker_company_map.get(item.get('ticker'), item.get('ticker'))}
-                for item in tool_result
-            ]
+        # tool_result가 {'results': [...]} 형태일 경우
+        if isinstance(tool_result, dict) and 'results' in tool_result and isinstance(tool_result.get('results'), list):
+            processed_items = []
+            for item in tool_result['results']:
+                if isinstance(item, dict) and 'ticker' in item:
+                    item['company_name'] = ticker_company_map.get(item['ticker'], item['ticker'])
+                processed_items.append(item)
+            tool_result['results'] = processed_items
+        
+        # tool_result가 그냥 리스트 [...] 형태일 경우
+        elif isinstance(tool_result, list):
+            processed_items = []
+            for item in tool_result:
+                 if isinstance(item, dict) and 'ticker' in item:
+                    item['company_name'] = ticker_company_map.get(item['ticker'], item['ticker'])
+                 processed_items.append(item)
+            tool_result = processed_items
+
+        # tool_result가 {'ticker': ...} 형태의 단일 딕셔너리일 경우
         elif isinstance(tool_result, dict) and 'ticker' in tool_result:
             tool_result['company_name'] = ticker_company_map.get(tool_result['ticker'], tool_result['ticker'])
+        
         processed_result.append({
             "intent": intent_data.get("intent"),
             "result": tool_result
