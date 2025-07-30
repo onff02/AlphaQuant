@@ -197,6 +197,9 @@ def analyze_intent_with_llm(user_query: str) -> dict:
         - `date` (문자열, 필수, YYYY-MM-DD)  
         - `market` (문자열, 선택, "KOSPI"|"KOSDAQ")
     
+    - `find_cross_signal_period`: 특정 기간 동안 골든/데드 크로스가 발생한 종목 검색
+        - `start_date` (문자열, 필수), `end_date` (문자열, 필수), `cross_type` (문자열, 필수, "golden"|"dead"), `short_ma` (정수, 선택), `long_ma` (정수, 선택), `top_n` (정수, 선택), `market` (문자열, 선택)
+    
     - `ambiguous_query`: 질문이 모호할 경우.
         - `reason` (문자열, 필수)
 
