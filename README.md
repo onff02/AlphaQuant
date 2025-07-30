@@ -1,50 +1,46 @@
 # 2025 미래에셋증권 AI 페스티벌 - AI Tech 부문
 
-**Team Name:** [Your Team Name]
-**Team Members:** [List of Members]
+**Team Name:** AlphaQuant    
+**Team Members:** 유창우, 박찬우, 백승현
 
 ---
 
 ## 1. Agent Description
 
-Our Fin-Agent is designed to provide reliable and accurate financial information by leveraging the Naver HyperCLOVA language model and real-time market data from the yfinance API.
+저희 Fin-Agent는 네이버 HyperCLOVA 언어 모델과 yfinance API의 시장 데이터를 활용하여 신뢰할 수 있고 정확한 금융 정보를 제공하도록 설계되었습니다.
 
 ![](./img/diagram.png)
 
-Our architecture focuses on:
--   **Intent Recognition:** Using HyperCLOVA to accurately understand the user's question.
--   **Reliable Data Fetching:** Robustly handling API calls to yfinance.
--   **Accurate Calculations:** Performing financial calculations for signals and conditional searches.
--   **Natural Language Response:** Using HyperCLOVA to generate clear, human-like answers.
+우리의 아키텍처는 다음에 중점을 둡니다:
+- **의도 인식:** HyperCLOVA를 사용하여 사용자의 질문을 정확하게 이해
+- **빠른 응답:** yfinance 데이터를 캐싱하고, 이를 기반으로 답하여 빠른 응답을 유도
+- **정확한 계산:** 신호 및 조건부 검색에 대한 재무 계산 수행
+- **자연어 응답:** HyperCLOVA를 사용하여 명확하고 인간과 유사한 답변 생성
 
 ---
 
-## 2. API Endpoint for Evaluation
+## 2. API 엔드포인트 및 사용 방법
 
-As required, our agent is accessible via the following API endpoint. [cite_start]The server will be active during the entire evaluation period (Aug 1, 08:00 - Aug 6, 23:59). [cite: 66, 68]
+에이전트는 다음 API 엔드포인트를 통해 액세스할 수 있습니다.
 
-**`GET http://your.server.ip.address:8000/agent`**
+**`GET http://175.106.98.183/agent`**
 
----
-
-## 3. API Usage Example
-
-Here is an example of how to call our agent's API endpoint.
-
-### [cite_start]cURL Example [cite: 97]
+사용 방법은 다음과 같습니다.
 
 ```bash
-curl -X GET "[http://your.server.ip.address:8000/agent?question=거래량이%20전날%20대비%2015%25%20이상%20오른%20종목을%20모두%20보여줘](http://your.server.ip.address:8000/agent?question=거래량이%20전날%20대비%2015%25%20이상%20오른%20종목을%20모두%20보여줘)"\
+curl -X GET "http://175.106.98.183/agent?question="거래량이%20전날%20대비%2015%25%20이상%20오른%20종목을%20모두%20보여줘" \
  -H "Authorization: Bearer nv-..." \
  -H "X-NCP-CLOVASTUDIO-REQUEST-ID: 23ef..."
 ```
 
-### [cite_start]Python `requests` Example [cite: 83]
+---
+
+## 3. API 사용 예시
 
 ```python
 import requests
 
-URL = "[http://your.server.ip.address:8000/agent](http://your.server.ip.address:8000/agent)"
+URL = "http://175.106.98.183/agent"
 API_KEY = "dummy-api-key-for-testing" # Evaluator will use their own key
 REQUEST_ID = "dummy-request-id"
 
@@ -61,7 +57,7 @@ response = requests.get(URL, headers=headers, params=params)
 print(response.json())
 ```
 
-### Example API Response [cite: 74]
+### API Response 예시
 
 ```json
 {
@@ -71,7 +67,7 @@ print(response.json())
 
 ---
 
-## 4. How to Run Locally
+## 4. 코드 실행 방법
 
 1.  Clone the repository.
 2.  Install dependencies: `pip install -r requirements.txt`
