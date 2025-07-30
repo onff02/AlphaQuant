@@ -113,14 +113,11 @@ def get_market_index(index_symbol: str, date: str) -> Optional[dict]:
     if df.index.tz is not None:
         df.index = df.index.tz_localize(None)
 
-    actual = _find_actual_trading_day(df, dt)
-    if actual is None:
-        return None
 
     return {
         "index": index_symbol,
-        "date":  actual.strftime("%Y-%m-%d"),
-        "value": float(df.loc[actual, "Close"])
+        "date":  dt.strftime("%Y-%m-%d"),
+        "value": float(df.loc[date, "Close"])
     }
 
 def get_transaction_amount(date: str, market: Optional[str]=None) -> dict:
