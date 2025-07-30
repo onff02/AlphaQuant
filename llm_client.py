@@ -392,9 +392,12 @@ def generate_final_answer_with_llm(user_query: str, tool_result_list: any, inten
     - **거래량**: 3자리마다 쉼표(,)를 사용하고, 단위(주)를 붙입니다. (예: `1,234,567주`)
 
     ## 최종 출력 형식
-    당신의 출력은 반드시 다음 두 키를 가진 JSON 객체여야 합니다. 다른 어떤 텍스트도 JSON 외부에 포함하지 마세요.
-    - `thought`: 1단계에서 수립한 당신의 사고 과정 (문자열)
-    - `final_answer`: 2, 3, 4단계를 거쳐 완성된 사용자용 최종 답변 (문자열)
+    당신의 출력은 반드시 다음 두 키를 가진 JSON 객체여야 합니다. 다른 어떤 텍스트도 JSON 외부에 포함하지 마세요. 반드시 아래 형식을 따르세요:
+    ```json
+    {
+        "thought": "여기에 당신의 사고 과정을 간단히 설명하세요.",
+        "final_answer": "여기에 최종 답변을 작성하세요."
+    }
     
     ### 출력 예시) 
     ```json
@@ -430,13 +433,16 @@ def generate_final_answer_with_llm(user_query: str, tool_result_list: any, inten
                 return llm_response
 
             response_data = json.loads(json_match.group())
-            print(f"LLM Thought: {response_data.get('thought')}")
             final_answer = response_data.get("final_answer")
+            if not final_answer:
+                response_data = response_data.get('answer')
+                final_answer = response_data.get('final_answer')
 
             if not final_answer:
                  print("JSON is valid but 'final_answer' key is missing. Using the full response.")
                  return llm_response
             
+            print(f"LLM Thought: {response_data.get('thought')}")
             return final_answer
         except (json.JSONDecodeError, ValueError) as e:
             print(f"Could not parse LLM response as JSON ({e}). Treating the entire response as the final answer.")
