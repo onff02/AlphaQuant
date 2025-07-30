@@ -9,6 +9,8 @@
 
 Our Fin-Agent is designed to provide reliable and accurate financial information by leveraging the Naver HyperCLOVA language model and real-time market data from the yfinance API.
 
+![](./img/diagram.png)
+
 Our architecture focuses on:
 -   **Intent Recognition:** Using HyperCLOVA to accurately understand the user's question.
 -   **Reliable Data Fetching:** Robustly handling API calls to yfinance.
