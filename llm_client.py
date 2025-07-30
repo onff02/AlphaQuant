@@ -1,4 +1,4 @@
-# main.py
+# llm_client.py
 # 필요한 라이브러리를 설치합니다.
 # pip install "fastapi[all]" uvicorn yfinance pandas scikit-learn pyarrow requests python-dotenv
 
@@ -97,15 +97,12 @@ def analyze_intent_with_llm(user_query: str) -> dict:
 
     ## 의도 및 파라미터 (Intent and Parameters)
 
-    - `get_price`: 특정 날짜의 주식 종가를 조회합니다.
-        - `company_name` (문자열, 필수), `date` (문자열, YYYY-MM-DD, 필수)
-    - `find_price_change`: 가격 등락률이 높은 종목을 찾습니다.
-        - `date` (문자열, 필수), `change_type` (문자열, 필수, "increase"|"decrease"), `number_1` (정수, 선택, 종목수), `number_2` (실수, 선택, 최소등락률%), `market` (문자열, 선택)
+    # Signal-based Queries
     - `find_ma_crossover`: 이동평균선(MA)을 **상향 돌파**한 종목을 찾습니다.
         - `date` (문자열, 필수), `number_1` (정수, 필수, MA기간), `number_2` (실수, 선택, 최소돌파율%), `number_3` (정수, 선택, 종목수), `market` (문자열, 선택)
     - `find_rsi_stocks`: RSI가 특정 기준을 충족하는 종목을 찾습니다.
         - `date` (문자열, 필수), `condition` (문자열, 필수, "over"|"under"), `number_1` (정수, 필수, RSI값), `number_2` (정수, 선택, 종목수), `market` (문자열, 선택)
-    - `find_volume_surge`: 평균 거래량 대비 거래량이 급증한 종목을 찾습니다.
+    - `find_volume_surge`: **평균 거래량 대비** 거래량이 급증한 종목을 찾습니다.
         - `date` (문자열, 필수), `number_1` (정수, 필수, 평균기간), `number_2` (정수, 필수, 급증비율%), `number_3` (정수, 선택, 종목수), `market` (문자열, 선택)
     - `find_stocks_above_ma`: 종가가 특정 이동평균선 **위에 있거나 특정 % 이상 높은** 종목을 찾습니다.
         - `date` (문자열, 필수), `number_1` (정수, 필수, MA기간), `number_2` (정수, 선택, 종목수), `number_3` (실수, 선택, 최소이격도%), `market` (문자열, 선택)
@@ -115,26 +112,30 @@ def analyze_intent_with_llm(user_query: str) -> dict:
         - `date` (문자열, 필수), `band` (문자열, 필수, "upper"|"lower"), `number_1` (정수, 선택, 종목수), `market` (문자열, 선택)
     - `count_cross_signal_period`: 특정 기간 동안 한 종목의 크로스 발생 횟수를 셉니다.
         - `company_name` (문자열, 필수), `start_date` (문자열, 필수), `end_date` (문자열, 필수), `cross_type` (문자열, 필수, "golden"|"dead"), `number_1` (정수, 선택, 단기MA), `number_2` (정수, 선택, 장기MA)
-       -   `find_daily_change`: 특정일에 상승 또는 하락 마감한 종목을 찾습니다.
+
+    # Conditional Queries
+    - `find_price_change`: **전일 종가 대비** 등락률이 특정 조건을 만족하는 종목을 찾습니다.
+        - `date` (문자열, 필수), `change_type` (문자열, 필수, "increase"|"decrease"), `market` (문자열, 선택), `number_1` (실수, 선택, 최소등락률%)
+    - `find_daily_change`: 특정일에 상승 또는 하락 마감한 종목을 찾습니다.
        -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
        -   `change_type` (문자열, 필수, "increase" 또는 "decrease"): 상승 또는 하락.
        -   `market` (문자열, 선택): 대상 시장.
-   -   `find_price_range`: 특정일에 주어진 가격 범위에 속하는 종목을 찾습니다.
-       -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
-       -   `number_1` (정수, 필수): 최소 가격.
-       -   `number_2` (정수, 선택): 최대 가격.
-       -   `market` (문자열, 선택): 대상 시장.
-   -   `find_volume_surge_vs_yesterday`: 전일 대비 거래량이 폭증한 종목을 찾습니다.
-       -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
-       -   `number_1` (실수, 필수): 급증 기준 백분율 (예: 200%면 200).
-       -   `market` (문자열, 선택): 대상 시장.
-   -   `find_absolute_volume`: 특정 거래량 이상 거래된 종목을 찾습니다.
-       -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
-       -   `number_1` (정수, 필수): 최소 거래량.
-       -   `market` (문자열, 선택): 대상 시장.
-   -   `find_increase_and_volume`: 상승 마감하면서 거래량도 증가한 종목을 찾습니다.
-       -   `date` (문자열, YYYY-MM-DD, 필수): 대상 날짜.
-       -   `market` (문자열, 선택): 대상 시장.
+    - `find_price_range`: 종가가 특정 가격 범위 내에 있는 종목을 찾습니다.
+        - `date` (문자열, 필수), `market` (문자열, 선택), `number_1` (정수, 필수, 최소가격), `number_2` (정수, 선택, 최대가격)
+    - `find_absolute_volume`: 특정일에 최소 거래량 기준을 만족하는 종목을 찾습니다.
+        - `date` (문자열, 필수), `market` (문자열, 선택), `number_1` (정수, 필수, 최소거래량)
+    - `find_volume_surge_vs_yesterday`: **전일 대비** 거래량 증가율이 특정 기준 이상인 종목을 찾습니다.
+        - `date` (문자열, 필수), `market` (문자열, 선택), `number_1` (실수, 필수, 최소증가율%)
+    - `find_increase_and_volume`: **전일 대비** 주가가 상승하고 거래량도 증가한 종목을 찾습니다.
+        - `date` (문자열, 필수), `market` (문자열, 선택)
+    - `find_stocks_by_price_and_volume_change`: 전일 대비 등락률과 거래량 증가율이 모두 특정 기준 이상인 종목을 찾습니다.
+        - `date` (문자열, 필수), `market` (문자열, 선택), `number_1` (실수, 필수, 최소등락률%), `number_2` (실수, 필수, 최소거래량증가율%)
+
+    # Single Stock/Market Queries
+    - `get_price`: (단순 조회용) 특정 날짜의 주식 종가를 조회합니다.
+        - `company_name` (문자열, 필수), `date` (문자열, 필수)
+    - `get_stock_summary`: 개별 종목의 일간 요약 정보를 조회합니다.
+        - `company_name` (문자열, 필수), `date` (문자열, 필수), `market` (문자열, 선택)
     - `get_stock_price`: 특정 날짜의 시가·종가·고가·저가 중 하나 조회  
         - `company_name` (문자열, 필수)  예: "삼성전자"  
         - `date`         (문자열, 필수, YYYY-MM-DD)  
@@ -145,7 +146,7 @@ def analyze_intent_with_llm(user_query: str) -> dict:
     - `get_market_index`: KOSPI·KOSDAQ 등 시장 지수 값 조회  
         - `index_name`   (문자열, 필수, `"KOSPI"|"KOSDAQ"`)  
         - `date`         (문자열, 필수)
-    - `get_transaction_amount`: 전체 또는 특정 시장의 일일 거래대금 합계 조회  
+     - `get_transaction_amount`: 전체 또는 특정 시장의 일일 거래대금 합계 조회  
         - `date`   (문자열, 필수)  
         - `market` (문자열, 선택, `"KOSPI"|"KOSDAQ"` 미지정 시 전체)
     - `get_traded_stock_count`: 특정 날짜에 거래된 종목 수 조회  
@@ -157,24 +158,24 @@ def analyze_intent_with_llm(user_query: str) -> dict:
     - `get_falling_stock_count`: 특정 날짜에 하락 마감한 종목 수 조회  
         - `date` (문자열, 필수)
         - `market` (문자열, 선택, `"KOSPI"|"KOSDAQ"` 미지정 시 전체)
-    - `get_top_n_by_change`: 상승률 또는 하락률 TOP-N 종목 랭킹  
-        - `date`         (문자열, 필수, YYYY-MM-DD)  
-        - `change_type`  (문자열, 필수, `"rise"|"fall"`)  
-        - `number_1`     (정수, 선택, 상위 N값·기본 10)  
-        - `market`       (문자열, 선택, `"KOSPI"|"KOSDAQ"`)
-    - `get_top_n_by_volume`: 거래량 TOP-N 종목 랭킹  
-        - `date`     (문자열, 필수)  
-        - `number_1` (정수, 선택, 상위 N값·기본 10)
-    - `get_top_n_by_price`: 종가 기준 가격 TOP-N(가장 비싼 종목) 랭킹  
-        - `date`     (문자열, 필수)  
-        - `number_1` (정수, 선택, 상위 N값·기본 10)
-        - `market`   (문자열, 선택, `"KOSPI"|"KOSDAQ"`)
+    - `find_cross_signal_period`: 특정 기간 동안 골든/데드 크로스가 발생한 종목 검색
+        - `start_date` (문자열, 필수), `end_date` (문자열, 필수), `cross_type` (문자열, 필수, "golden"|"dead"), `short_ma` (정수, 선택), `long_ma` (정수, 선택), `top_n` (정수, 선택), `market` (문자열, 선택)
+    - 'get_top_n': TOP-N 종목 랭킹 통합 함수
+        - 'date'       (문자열, 필수, YYYY-MM-DD)
+        - 'n'          (정수, 선택, 상위 N값 · 기본 10)
+        - 'metric'     (문자열, 필수, "change"|"volume"|"price")
+            - "change": 시가 대비 종가 변화율(%)
+            - "volume": 거래량
+            - "price" : 종가
+        - 'change_type' (문자열, 선택, "rise"|"fall", metric=="change"일 때만 사용 · 기본 "rise")
+        - 'market'     (문자열, 선택, "KOSPI"|"KOSDAQ"|"ALL", 기본 전체 시장)
+
+    # Comparative Queries
     - `compare_two_stocks`: 두 종목의 특정 지표 비교  
         - `date` (문자열, 필수, YYYY-MM-DD)  
         - `company_a` (문자열, 필수)  
         - `company_b` (문자열, 필수)  
         - `metric` (문자열, 선택, "close"|"volume"|"change_pct"|"market_cap", 기본 "close")
-
     - `compare_market_index`: KOSPI와 KOSDAQ 중 더 높은 지수 비교  
         - `date` (문자열, 필수, YYYY-MM-DD)
 
@@ -195,15 +196,7 @@ def analyze_intent_with_llm(user_query: str) -> dict:
         - `company_name` (문자열, 필수)  
         - `date` (문자열, 필수, YYYY-MM-DD)  
         - `market` (문자열, 선택, "KOSPI"|"KOSDAQ")
-
-    - `get_top_n_by_price`: 종가 기준 가격 TOP-N(가장 비싼 종목) 랭킹  
-        - `date` (문자열, 필수, YYYY-MM-DD)  
-        - `number_1` (정수, 선택, 상위 N값·기본 10)  
-        - `market` (문자열, 선택, "KOSPI"|"KOSDAQ")
     
-    - `find_cross_signal_period`: 특정 기간 동안 골든/데드 크로스가 발생한 종목 검색
-        - `start_date` (문자열, 필수), `end_date` (문자열, 필수), `cross_type` (문자열, 필수, "golden"|"dead"), `short_ma` (정수, 선택), `long_ma` (정수, 선택), `top_n` (정수, 선택), `market` (문자열, 선택)
-
     - `ambiguous_query`: 질문이 모호할 경우.
         - `reason` (문자열, 필수)
 
@@ -243,6 +236,71 @@ def analyze_intent_with_llm(user_query: str) -> dict:
             ]
         }}
         ```
+    - 질문: "오늘 KOSPI에서 5% 이상 상승한 주식 알려줘"
+      ```json
+        {{ 
+            "response": [
+                {{ "intent": "find_price_change", "params": {{ "date": "{{datetime.date.today().strftime('%Y-%m-%d')}}", "change_type": "increase", "percentage_threshold": 5.0, "market": "KOSPI" }} }}
+            ]
+        }}
+      ```
+    - 질문: "오늘 하락 마감한 코스닥 주식 알려줘"
+      ```json
+        {{ 
+            "response": [
+                {{ "intent": "find_daily_change", "params": {{ "date": "{{datetime.date.today().strftime('%Y-%m-%d')}}", "change_type": "decrease", "market": "KOSDAQ" }} }}
+            ]
+        }}
+      ```
+    - 질문: "어제 20만원 넘는 고가주 찾아줘"
+      ```json
+        {{ 
+            "response": [ 
+                {{ "intent": "find_price_range", "params": {{ "date": "{{(datetime.date.today() - datetime.timedelta(days=1)).strftime('%Y-%m-%d')}}", "number_1": 200000 }} }}
+            ]
+        }}
+      ```
+    - 질문: "2025년 7월 28일에 3만원에서 10만원 사이 가격인 주식 찾아줘"
+      ```json
+        {{ 
+            "response": [
+                {{"intent": "find_price_range", "params": {{ "date": "2025-07-28", "number_1": 30000, "number_2": 100000 }} }}
+            ]
+        }}
+      ```
+    - 질문: "오늘 전날보다 거래량이 300% 이상 터진 주식 있어?"
+      ```json
+        {{ 
+            "response": [
+                {{ "intent": "find_volume_surge_vs_yesterday", "params": {{ "date": "{{datetime.date.today().strftime('%Y-%m-%d')}}", "number_1": 300.0 }} }}
+            ]
+        }}
+      ```
+    - 질문: "어제 거래량이 천만 주 이상이었던 종목은?"
+      ```json
+        {{ 
+            "response": [
+                {{ "intent": "find_absolute_volume", "params": {{ "date": "{{(datetime.date.today() - datetime.timedelta(days=1)).strftime('%Y-%m-%d')}}", "number_1": 10000000 }} }}
+            ]
+        }}
+      ```
+    - 질문: "오늘 주가도 오르고 거래량도 늘어난 종목 목록 줘"
+      ```json
+        {{ 
+            "response": [
+                {{ "intent": "find_increase_and_volume", "params": {{ "date": "{{datetime.date.today().strftime('%Y-%m-%d')}}" }} }}
+            ]
+        }}
+      ```
+    - 질문: "오늘 삼성전자랑 SK하이닉스 중에 뭐가 더 많이 올랐어? 그리고 코스피 지수도 알려줘."
+      ```json
+        {{ 
+            "response": [
+                {{ "intent": "compare_two_stocks", "params": {{ "date": "{{datetime.date.today().strftime('%Y-%m-%d')}}", "company_a": "삼성전자", "company_b": "SK하이닉스", "metric": "change_pct" }} }},
+                {{ "intent": "get_market_index", "params": {{ "date": "{{datetime.date.today().strftime('%Y-%m-%d')}}", "index_name": "KOSPI" }} }}
+            ]
+        }}
+      ```
     - 질문: "2025-01-20의 종가를 보여줘"
         ```json
         {{

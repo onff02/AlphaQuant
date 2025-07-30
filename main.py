@@ -158,6 +158,7 @@ async def handle_agent_query(request: Request):
                         if result['count'] > 0:
                             tool_result.append({
                                 'ticker': ticker,
+                                'count': result['count'],
                             })
                             if len(tool_result) >= 50:  # 상위 50개 종목만 반환
                                 break
@@ -198,6 +199,28 @@ async def handle_agent_query(request: Request):
                     date=params['date'],
                     market=params.get('market')
                 )
+            
+            # [신규 추가] 등락률/거래량 동시 조건 검색
+            elif intent == "find_stocks_by_price_and_volume_change":
+                tool_result = find_stocks_by_price_and_volume_change(
+                    date=params['date'],
+                    number_1=float(params.get('number_1', 0.0)), # 최소 등락률
+                    number_2=float(params.get('number_2', 0.0)), # 최소 거래량 증가율
+                    market=params.get('market')
+                )
+
+            # [신규 추가] 개별 종목 요약 정보 조회
+            elif intent == "get_stock_summary":
+                company_name = params.get("company_name")
+                ticker = COMPANY_NAME_TO_TICKER.get(company_name)
+                if not ticker:
+                     return JSONResponse(content={'answer': f"'{company_name}'에 해당하는 종목을 찾을 수 없습니다."})
+                tool_result = get_stock_summary(
+                    date=params['date'],
+                    ticker=ticker,
+                    market=params.get('market')
+                )
+            
             elif intent == "get_stock_price":
                 tool_result = get_stock_price(
                     ticker=COMPANY_NAME_TO_TICKER[params["company_name"]],
@@ -243,25 +266,13 @@ async def handle_agent_query(request: Request):
                     market=params.get("market")
                 )
 
-            elif intent == "get_top_n_by_change":
-                tool_result = get_top_n_by_change(
+            elif intent == "get_top_n":
+                tool_result = get_top_n(
                     date=params["date"],
-                    change_type=params.get("change_type", "rise"),   # "rise" 또는 "fall"
-                    n=int(params.get("number_1", 10)),                # TOP-N 값
-                    market=params.get("market")                       # KOSPI/KOSDAQ 선택적 필터
-                )
-
-            elif intent == "get_top_n_by_volume":
-                tool_result = get_top_n_by_volume(
-                    date=params["date"],
-                    n=int(params.get("number_1", 10))
-                )
-
-            elif intent == "get_top_n_by_price":
-                tool_result = get_top_n_by_price(
-                    date=params["date"],
-                    n=int(params.get("number_1", 10)),
-                    market=params.get("market")      # KOSPI/KOSDAQ
+                    n=int(params.get("n", 10)),
+                    market=params.get("market"),
+                    metric=params.get("metric", "change"),
+                    change_type=params.get("change_type", "rise")
                 )
             # … 앞부분 생략 …
 
@@ -302,13 +313,6 @@ async def handle_agent_query(request: Request):
                     date=params["date"],
                     company_name=params["company_name"],
                     market=params.get("market")               # 선택적
-                )
-
-            elif intent == "get_top_n_by_price":
-                tool_result = get_top_n_by_price(
-                    date=params["date"],
-                    n=int(params.get("number_1", 10)),        # 상위 N개
-                    market=params.get("market")               # KOSPI|KOSDAQ (선택)
                 )
 
             elif intent == "ambiguous_query":
