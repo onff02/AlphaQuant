@@ -8,7 +8,8 @@ import json
 import requests
 import pandas as pd
 import yfinance as yf
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import FastAPI, Request, HTTPException, Header
+from typing import Annotated, Optional
 from fastapi.responses import JSONResponse
 import uvicorn
 from dotenv import load_dotenv
@@ -30,15 +31,20 @@ load_dotenv()
 app = FastAPI()
 
 @app.get("/agent")
-async def handle_agent_query(request: Request):
+async def handle_agent_query(
+    request: Request,
+    authorization: Annotated[Optional[str], Header()] = None,
+    request_id: Annotated[Optional[str], Header(alias="X-NCP-CLOVASTUDIO-REQUEST-ID")] = None
+):
     """[업데이트됨] 대회 평가를 위한 메인 API 엔드포인트."""
     user_query = request.query_params.get('question')
     if not user_query:
         raise HTTPException(status_code=400, detail="'question' 파라미터가 필요합니다.")
 
+    hyperclova_api_key = authorization
     try:
         # 1. 의도 분석
-        intent_data_list = analyze_intent_with_llm(user_query)
+        intent_data_list = analyze_intent_with_llm(user_query, hyperclova_api_key, request_id)
         print("intent_data_list", intent_data_list)
         tool_result_list = []
         for intent_data in intent_data_list:
@@ -328,7 +334,7 @@ async def handle_agent_query(request: Request):
             tool_result_list.append(tool_result)
 
         # 3. 답변 생성
-        final_answer = generate_final_answer_with_llm(user_query, tool_result_list, intent_data_list)
+        final_answer = generate_final_answer_with_llm(user_query, tool_result_list, intent_data_list, hyperclova_api_key, request_id)
         return JSONResponse(content={'answer': final_answer})
 
     except HTTPException as e:

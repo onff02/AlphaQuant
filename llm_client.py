@@ -28,11 +28,11 @@ HYPERCLOVA_API_BASE_URL = "https://clovastudio.stream.ntruss.com/testapp/v3/chat
 MODEL_ID = "HCX-005" 
 
 # --- 4. LLM 핸들러 (LLM Handler) ---
-def call_hyperclova(messages: list[dict]) -> str:
-    # ... (기존 코드와 동일)
+def call_hyperclova(messages: list[dict], hyperclova_api_key: str, request_id: str) -> str:
     headers = {
-        'Authorization': f'Bearer {NCP_CLOVA_API_KEY}',
+        'Authorization': f'Bearer {hyperclova_api_key if hyperclova_api_key else NCP_CLOVA_API_KEY}',
         'Content-Type': 'application/json; charset=utf-8',
+        'X-NCP-CLOVASTUDIO-REQUEST-ID': request_id if request_id else str(uuid.uuid4())
     }
     
     payload = {
@@ -58,7 +58,7 @@ def call_hyperclova(messages: list[dict]) -> str:
         raise HTTPException(status_code=503, detail="LLM 서비스 호출에 실패했습니다.")
 
 
-def analyze_intent_with_llm(user_query: str) -> dict:
+def analyze_intent_with_llm(user_query: str, hyperclova_api_key: str, request_id: str) -> dict:
     """[업데이트됨] LLM을 사용하여 사용자의 의도와 파라미터를 분석"""
     
     system_prompt = f"""
@@ -320,7 +320,7 @@ def analyze_intent_with_llm(user_query: str) -> dict:
     ]
 
     try:
-        llm_response = call_hyperclova(messages)
+        llm_response = call_hyperclova(messages, hyperclova_api_key, request_id)
         json_match = re.search(r'\{.*\}', llm_response, re.DOTALL)
         if not json_match:
             raise ValueError("LLM response does not contain a valid JSON object.")
@@ -336,7 +336,7 @@ def analyze_intent_with_llm(user_query: str) -> dict:
         raise e
 
 
-def generate_final_answer_with_llm(user_query: str, tool_result_list: any, intent_data_list: list) -> str:
+def generate_final_answer_with_llm(user_query: str, tool_result_list: any, intent_data_list: list, hyperclova_api_key: str, request_id: str) -> str:
     if tool_result_list is None or (isinstance(tool_result_list, list) and not tool_result_list):
         return "요청하신 조건에 맞는 종목을 찾지 못했거나 데이터를 가져오는 데 실패했습니다."
 
@@ -425,7 +425,7 @@ def generate_final_answer_with_llm(user_query: str, tool_result_list: any, inten
     ]
 
     try:
-        llm_response = call_hyperclova(messages)
+        llm_response = call_hyperclova(messages, hyperclova_api_key, request_id)
         try:
             json_match = re.search(r'\{.*\}', llm_response, re.DOTALL)
             if not json_match:
