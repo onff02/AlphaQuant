@@ -1,27 +1,11 @@
-# main.py
-# 필요한 라이브러리를 설치합니다.
-# pip install "fastapi[all]" uvicorn yfinance pandas scikit-learn pyarrow requests python-dotenv
-
-import os
-import datetime
-import json
-import requests
 import pandas as pd
+import math
 import yfinance as yf
-from fastapi import FastAPI, Request, HTTPException
-from fastapi.responses import JSONResponse
-import uvicorn
-from dotenv import load_dotenv
-import io
-import re
-import uuid
+from typing import Optional
 from data_cache import get_krx_market_data, get_all_tickers_data, get_stock_data
-
 
 TICKER_INFO = get_krx_market_data()
 COMPANY_NAME_TO_TICKER = {info['company_name']: ticker for ticker, info in TICKER_INFO.items()}
-
-
 def _find_actual_trading_day(date_str: str, all_data: dict[str, pd.DataFrame]) -> pd.Timestamp | None:
     """입력된 날짜와 가장 가까운 이전 거래일을 찾습니다."""
     if not all_data: return None
@@ -45,392 +29,575 @@ def _find_actual_trading_day(date_str: str, all_data: dict[str, pd.DataFrame]) -
         print(f"입력 날짜 '{date_str}'는 거래일이 아닙니다. 가장 가까운 거래일인 '{actual_date.strftime('%Y-%m-%d')}' 기준으로 조회합니다.")
         
     return actual_date
+ 
 
-def get_price_on_date(ticker: str, date: str) -> dict | None:
-    try:
-        start_date = (pd.to_datetime(date) - pd.Timedelta(days=7)).strftime('%Y-%m-%d')
-        end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
-        df = get_stock_data(ticker, start_date, end_date)
-        if df.empty: return None
+def get_stock_price(ticker: str, date: str, price_type: str) -> Optional[dict]:
+    """
+    1) 개별 종목 가격 조회: 시가/open, 종가/close, 고가/high, 저가/low 중 하나
+    """
+    # 1) 날짜 파싱 및 범위 지정
+    dt = pd.to_datetime(date)
+    start_date = (dt - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
+    end_date   = (dt + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
 
-        actual_date = _find_actual_trading_day(date, {ticker: df})
-        if actual_date is None: return None
-        
-        price = float(df.loc[actual_date, 'Close'])
-        return {"ticker": ticker, "date": actual_date.strftime('%Y-%m-%d'), "close_price": price}
-    except Exception as e:
-        print(f"Error in get_price_on_date: {type(e).__name__} - {e}")
-    return None
-
-def find_price_change_stocks(date: str, top_n: int = 100, change_type: str = 'increase', percentage_threshold: float = 0.0, market: str | None = None) -> list[dict] | None:
-    try:
-        start_date = (pd.to_datetime(date) - pd.Timedelta(days=10)).strftime('%Y-%m-%d')
-        end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
-        all_data = get_all_tickers_data(start_date, end_date, market)
-        
-        actual_date = _find_actual_trading_day(date, all_data)
-        if actual_date is None: return []
-
-        change_list = []
-        for ticker, df in all_data.items():
-            if len(df) < 2 or actual_date not in df.index: continue
-            
-            date_loc = df.index.get_loc(actual_date)
-            if date_loc > 0:
-                prev_date = df.index[date_loc - 1]
-                today_price = float(df.loc[actual_date, 'Close'])
-                prev_price = float(df.loc[prev_date, 'Close'])
-
-                if prev_price > 0:
-                    change_rate = ((today_price / prev_price) - 1) * 100
-                    
-                    if change_type == 'increase' and change_rate >= percentage_threshold:
-                        change_list.append({"ticker": ticker, "change_rate": round(change_rate, 2)})
-                    elif change_type == 'decrease' and change_rate <= -abs(percentage_threshold):
-                         change_list.append({"ticker": ticker, "change_rate": round(change_rate, 2)})
-
-        reverse_sort = True if change_type == 'increase' else False
-        sorted_list = sorted(change_list, key=lambda x: x['change_rate'], reverse=reverse_sort)
-        
-        return sorted_list[:top_n]
-    except Exception as e:
-        print(f"Error in find_price_change_stocks: {type(e).__name__} - {e}")
+    # 2) 데이터 불러오기
+    df = get_stock_data(ticker, start_date, end_date)
+    if df.empty:
         return None
 
-def find_rsi_stocks(date: str, top_n: int = 100, rsi_threshold: int = 70, condition: str = 'over', market: str | None = None) -> list[dict] | None:
-    try:
-        start_date = (pd.to_datetime(date) - pd.Timedelta(days=30)).strftime('%Y-%m-%d')
-        end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
-        all_data = get_all_tickers_data(start_date, end_date, market)
-
-        actual_date = _find_actual_trading_day(date, all_data)
-        if actual_date is None: return []
-
-        rsi_stocks = []
-        for ticker, df in all_data.items():
-            if len(df) < 15: continue
-
-            delta = df['Close'].diff(1)
-            
-            # --- 올바른 RSI 계산 로직 ---
-            # 지수이동평균(EMA)을 사용하여 평균 상승분과 하락분을 계산합니다.
-            # Wilder의 RSI 계산법과 일치시키기 위해 adjust=False를 사용합니다.
-            gain = delta.where(delta > 0, 0).ewm(alpha=1/14, adjust=False).mean()
-            loss = -delta.where(delta < 0, 0).ewm(alpha=1/14, adjust=False).mean()
-            # ---------------------------
-            rs = gain / loss
-            df['RSI'] = 100 - (100 / (1 + rs))
-
-            if actual_date in df.index:
-                rsi_value = float(df.loc[actual_date, 'RSI'])
-                if not pd.isna(rsi_value):
-                    if condition == 'over' and rsi_value >= rsi_threshold:
-                        rsi_stocks.append({"ticker": ticker, "rsi": round(rsi_value, 2)})
-                    elif condition == 'under' and rsi_value <= rsi_threshold:
-                        rsi_stocks.append({"ticker": ticker, "rsi": round(rsi_value, 2)})
-        
-        reverse_sort = True if condition == 'over' else False
-        sorted_list = sorted(rsi_stocks, key=lambda x: x['rsi'], reverse=reverse_sort)
-
-        return sorted_list[:top_n]
-    except Exception as e:
-        print(f"Error in find_rsi_stocks: {type(e).__name__} - {e}")
+    # 3) 실제 거래일 찾기 (date_str, all_data)
+    actual_date = _find_actual_trading_day(date, {ticker: df})
+    if actual_date is None:
         return None
 
-def find_volume_surge_stocks(date: str, top_n: int = 100, period: int = 20, surge_rate: int = 500, market: str | None = None) -> list[dict] | None:
-    try:
-        # 이동평균 계산을 위해 충분한 데이터를 로드합니다.
-        start_date = (pd.to_datetime(date) - pd.Timedelta(days=period * 2 + 1)).strftime('%Y-%m-%d')
-        end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
-        all_data = get_all_tickers_data(start_date, end_date, market)
+    # 4) 컬럼 매핑 및 가격 추출
+    col_map = {"open": "Open", "close": "Close", "high": "High", "low": "Low"}
+    col = col_map.get(price_type.lower())
+    if col is None:
+        raise ValueError("price_type은 'open', 'close', 'high', 'low' 중 하나여야 합니다.")
 
-        actual_date = _find_actual_trading_day(date, all_data)
-        if actual_date is None: return []
+    return {
+        "ticker": ticker,
+        "date":   actual_date.strftime("%Y-%m-%d"),
+        "price":  float(df.loc[actual_date, col])
+    }
 
-        surge_stocks = []
-        for ticker, df in all_data.items():
-            if len(df) < period: continue
-            
-            df[f'Volume_MA{period}'] = df['Volume'].rolling(window=period).mean()
-
-            if actual_date in df.index:
-                volume = float(df.loc[actual_date, 'Volume'])
-                volume_ma = float(df.loc[actual_date, f'Volume_MA{period}'])
-                
-                # 이동평균값이 유효하고 0보다 클 때만 계산
-                if not pd.isna(volume_ma) and volume_ma > 0:
-                    current_surge_rate = (volume / volume_ma) * 100
-                    if current_surge_rate >= surge_rate:
-                        surge_stocks.append({
-                            "ticker": ticker, 
-                            "surge_rate": round(current_surge_rate, 2), 
-                            "volume": int(volume)
-                        })
-
-        # 급증률이 높은 순서대로 정렬하여 상위 n개 반환
-        sorted_list = sorted(surge_stocks, key=lambda x: x['surge_rate'], reverse=True)
-        return sorted_list[:top_n]
-    except Exception as e:
-        print(f"Error in find_volume_surge_stocks: {type(e).__name__} - {e}")
+def get_stock_change_rate(ticker: str, date: str) -> Optional[dict]:
+    """
+    개별 종목 등락률 조회 (전일 대비 %)
+    """
+    dt = pd.to_datetime(date)
+    # 충분히 넉넉한 범위 로드
+    df = get_stock_data(
+        ticker,
+        (dt - pd.Timedelta(days=7)).strftime("%Y-%m-%d"),
+        (dt + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    )
+    if df.empty:
         return None
 
-def find_ma_crossover_stocks(date: str, top_n: int = 100, ma_period: int = 50, percentage_threshold: float = 0.0, market: str | None = None) -> list[dict] | None:
-    try:
-        start_date = (pd.to_datetime(date) - pd.Timedelta(days=ma_period * 2 + 1)).strftime('%Y-%m-%d')
-        end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
-        all_data = get_all_tickers_data(start_date, end_date, market)
+    # 실제 거래일 찾기
+    today = _find_actual_trading_day(date, {ticker: df})
+    if today is None:
+        return None
+    prev_days = df.index[df.index < today]
+    if prev_days.empty:
+        return None
+    yesterday = prev_days.max()
 
-        actual_date = _find_actual_trading_day(date, all_data)
-        if actual_date is None: return []
+    # 스칼라 값으로 추출
+    close_t = float(df.loc[today, "Close"])
+    close_y = float(df.loc[yesterday, "Close"])
 
-        result_stocks = []
-        for ticker, df in all_data.items():
-            if len(df) < ma_period + 1: continue
-            df[f'MA{ma_period}'] = df['Close'].rolling(window=ma_period).mean()
-            
-            if actual_date in df.index:
-                date_loc = df.index.get_loc(actual_date)
-                if date_loc > 0:
-                    prev_date = df.index[date_loc - 1]
-                    
-                    close_price = float(df.loc[actual_date, 'Close'])
-                    ma_price = float(df.loc[actual_date, f'MA{ma_period}'])
-                    prev_close_price = float(df.loc[prev_date, 'Close'])
-                    prev_ma_price = float(df.loc[prev_date, f'MA{ma_period}'])
+    # 등락률 계산 (Python float)
+    pct = (close_t - close_y) / close_y * 100
 
-                    if not pd.isna(ma_price) and not pd.isna(prev_ma_price):
-                        # 조건: 오늘 종가가 MA 위에 있고, 어제 종가는 MA 아래 혹은 같았음
-                        if close_price > ma_price * (1 + percentage_threshold / 100) and prev_close_price <= prev_ma_price:
-                                result_stocks.append({
-                                    "ticker": ticker, 
-                                    "close_price": close_price, 
-                                    f"ma{ma_period}_price": round(ma_price, 2)
-                                })
-        return result_stocks[:top_n]
-    except Exception as e:
-        print(f"Error in find_ma_crossover_stocks: {type(e).__name__} - {e}")
+    return {
+        "ticker":     ticker,
+        "date":       today.strftime("%Y-%m-%d"),
+        "change_pct": pct  # 이미 float
+    }
+
+
+def get_market_index(index_symbol: str, date: str) -> Optional[dict]:
+    """
+    3) 시장 지수 값 조회 (예: '^KS11' for KOSPI)
+    """
+    dt = pd.to_datetime(date)
+    df = yf.download(index_symbol,
+                     (dt - pd.Timedelta(days=7)).strftime("%Y-%m-%d"),
+                     (dt + pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
+                     progress=False)
+    if df.empty:
+        return None
+    if df.index.tz is not None:
+        df.index = df.index.tz_localize(None)
+
+    actual = _find_actual_trading_day(df, dt)
+    if actual is None:
         return None
 
-# --- [개선됨] 이동평균선 위에 있는 종목 (이격도 조건 추가) ---
-def find_stocks_above_ma(date: str, ma_period: int, top_n: int = 100, percentage_above: float = 0.0, market: str | None = None) -> list[dict] | None:
-    """[개선됨] 종가가 특정 이동평균선보다 특정 % 이상 위에 있는 종목을 찾습니다."""
-    try:
-        start_date = (pd.to_datetime(date) - pd.Timedelta(days=ma_period * 2 + 1)).strftime('%Y-%m-%d')
-        end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
-        all_data = get_all_tickers_data(start_date, end_date, market)
+    return {
+        "index": index_symbol,
+        "date":  actual.strftime("%Y-%m-%d"),
+        "value": float(df.loc[actual, "Close"])
+    }
 
-        actual_date = _find_actual_trading_day(date, all_data)
-        if actual_date is None: return []
+def get_transaction_amount(date: str, market: Optional[str]=None) -> dict:
+    """
+    4) 전체/개별 시장 거래대금 조회
+       - 거래대금 = 종가 * 거래량 합계
+    """
+    dt = pd.to_datetime(date)
+    start_date = (dt - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
+    end_date   = (dt + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
 
-        result_stocks = []
-        for ticker, df in all_data.items():
-            if len(df) < ma_period: continue
-            df[f'MA{ma_period}'] = df['Close'].rolling(window=ma_period).mean()
-
-            if actual_date in df.index:
-                close_price = float(df.loc[actual_date, 'Close'])
-                ma_price = float(df.loc[actual_date, f'MA{ma_period}'])
-                
-                # [수정] 이격도(%) 조건 추가
-                if not pd.isna(ma_price) and close_price >= ma_price * (1 + percentage_above / 100):
-                    result_stocks.append({
-                        "ticker": ticker,
-                        "close_price": close_price,
-                        f"ma{ma_period}_price": round(ma_price, 2),
-                        "percentage_above": round((close_price / ma_price - 1) * 100, 2)
-                    })
-        
-        # 이격도 높은 순으로 정렬
-        sorted_list = sorted(result_stocks, key=lambda x: x['percentage_above'], reverse=True)
-        return sorted_list[:top_n]
-    except Exception as e:
-        print(f"Error in find_stocks_above_ma: {type(e).__name__} - {e}")
+    # 2) 전체/특정 시장 데이터 로드
+    all_data = get_all_tickers_data(start_date, end_date, market)
+    if not all_data:
         return None
 
-def find_ma_cross_signal(date: str, short_ma: int, long_ma: int, cross_type: str, top_n: int = 100, market: str | None = None) -> list[dict] | None:
-    try:
-        # 충분한 데이터 확보 (장기 이평선 기준)
-        start_date = (pd.to_datetime(date) - pd.Timedelta(days=long_ma * 2 + 1)).strftime('%Y-%m-%d')
-        end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
-        all_data = get_all_tickers_data(start_date, end_date, market)
-
-        actual_date = _find_actual_trading_day(date, all_data)
-        if actual_date is None: return []
-
-        result_stocks = []
-        for ticker, df in all_data.items():
-            if len(df) < long_ma + 1: continue
-
-            df[f'MA{short_ma}'] = df['Close'].rolling(window=short_ma).mean()
-            df[f'MA{long_ma}'] = df['Close'].rolling(window=long_ma).mean()
-
-            if actual_date in df.index:
-                date_loc = df.index.get_loc(actual_date)
-                if date_loc > 0:
-                    prev_date = df.index[date_loc - 1]
-
-                    # 오늘과 어제의 단기/장기 MA 값 추출
-                    short_ma_today = df.loc[actual_date, f'MA{short_ma}']
-                    long_ma_today = df.loc[actual_date, f'MA{long_ma}']
-                    short_ma_prev = df.loc[prev_date, f'MA{short_ma}']
-                    long_ma_prev = df.loc[prev_date, f'MA{long_ma}']
-
-                    if pd.isna(short_ma_today) or pd.isna(long_ma_today) or pd.isna(short_ma_prev) or pd.isna(long_ma_prev):
-                        continue
-
-                    # 크로스 조건 확인
-                    if cross_type == 'golden' and short_ma_today > long_ma_today and short_ma_prev <= long_ma_prev:
-                        result_stocks.append({"ticker": ticker, "signal": "golden_cross", "date": actual_date.strftime('%Y-%m-%d')})
-                    elif cross_type == 'dead' and short_ma_today < long_ma_today and short_ma_prev >= long_ma_prev:
-                        result_stocks.append({"ticker": ticker, "signal": "dead_cross", "date": actual_date.strftime('%Y-%m-%d')})
-        
-        return result_stocks[:top_n]
-    except Exception as e:
-        print(f"Error in find_ma_cross_signal: {type(e).__name__} - {e}")
+    # 3) 실제 거래일 찾기 (date_str, all_data)
+    actual = _find_actual_trading_day(date, all_data)
+    if actual is None:
         return None
+    all_data = get_all_tickers_data(actual, actual, market)
+    total_amount = sum(
+        float(df.iloc[-1]["Close"]) * float(df.iloc[-1]["Volume"])
+        for df in all_data.values()
+    )
+    return {
+        "market": market or "ALL",
+        "date":   pd.to_datetime(date).strftime("%Y-%m-%d"),
+        "amount": total_amount
+    }
 
-# --- [신규] 볼린저 밴드 터치 종목 검색 ---
-def find_bollinger_band_touch_stocks(date: str, top_n: int = 100, band: str = 'upper', window: int = 20, std: int = 2, market: str | None = None) -> list[dict] | None:
-    """볼린저 밴드 상단 또는 하단에 '고가' 또는 '저가'가 터치한 종목을 찾습니다."""
-    try:
-        start_date = (pd.to_datetime(date) - pd.Timedelta(days=window * 2 + 1)).strftime('%Y-%m-%d')
-        end_date = (pd.to_datetime(date) + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
-        all_data = get_all_tickers_data(start_date, end_date, market)
+def get_traded_stock_count(date: str, market: str | None = None) -> dict:
+    """
+    5) 거래된 종목 수 조회
+      - date: YYYY-MM-DD
+      - market: "KOSPI" or "KOSDAQ" (선택)
+    """
+    # 날짜 범위 설정
+    dt = pd.to_datetime(date)
+    all_data = get_all_tickers_data(
+        (dt - pd.Timedelta(days=7)).strftime("%Y-%m-%d"),
+        (dt + pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
+        market
+    )
 
-        actual_date = _find_actual_trading_day(date, all_data)
-        if actual_date is None: return []
+    # 실제 거래일 찾기
+    actual = _find_actual_trading_day(date, all_data)
+    if actual is None:
+        return {
+            "date":  pd.to_datetime(date).strftime("%Y-%m-%d"),
+            "market": market or "ALL",
+            "count": 0
+        }
 
-        result_stocks = []
-        for ticker, df in all_data.items():
-            if len(df) < window: continue
-            
-            df['MA20'] = df['Close'].rolling(window=window).mean()
-            df['STD20'] = df['Close'].rolling(window=window).std()
-            df['UpperBand'] = df['MA20'] + (df['STD20'] * std)
-            df['LowerBand'] = df['MA20'] - (df['STD20'] * std)
+    # 실제 거래일에 거래된 종목 수 계산
+    count = sum(1 for df in all_data.values() if actual in df.index)
 
-            if actual_date in df.index:
-                close_price = float(df.loc[actual_date, 'Close'])
-                upper_band = float(df.loc[actual_date, 'UpperBand'])
-                lower_band = float(df.loc[actual_date, 'LowerBand'])
+    return {
+        "date":   actual.strftime("%Y-%m-%d"),
+        "market": market or "ALL",
+        "count":  count
+    }
 
-                if not pd.isna(upper_band) and band == 'upper' and close_price >= upper_band:
-                    result_stocks.append({"ticker": ticker, "high_price": close_price, "upper_band": round(upper_band, 2)})
-                elif not pd.isna(lower_band) and band == 'lower' and close_price <= lower_band:
-                    result_stocks.append({"ticker": ticker, "low_price": close_price, "lower_band": round(lower_band, 2)})
-        
-        return result_stocks[:top_n]
-    except Exception as e:
-        print(f"Error in find_bollinger_band_touch_stocks: {type(e).__name__} - {e}")
-        return None
 
-# --- [신규] 기간 내 크로스 발생 횟수 카운트 ---
-def count_cross_signal_period(ticker: str, start_date: str, end_date: str, cross_type: str, short_ma: int = 5, long_ma: int = 20) -> dict | None:
-    """특정 기간 동안 한 종목의 골든크로스 또는 데드크로스 발생 횟수를 셉니다."""
-    try:
-        df = get_stock_data(ticker, start_date, end_date)
-        if df.empty or len(df) < long_ma + 1:
-            return {"ticker": ticker, "count": 0, "reason": "Not enough data"}
+def get_rising_stock_count(date: str, market: str | None = None) -> dict:
+    """
+    6) 상승 종목 수 조회
+       - date: YYYY-MM-DD
+       - market: "KOSPI" or "KOSDAQ" (선택, 없으면 전체)
+    """
+    # 1) 날짜 파싱 및 범위 지정
+    dt = pd.to_datetime(date)
+    start_date = (dt - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
+    end_date   = (dt + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
 
-        df[f'MA{short_ma}'] = df['Close'].rolling(window=short_ma).mean()
-        df[f'MA{long_ma}'] = df['Close'].rolling(window=long_ma).mean()
-        
-        # 이전 날짜의 MA 값을 현재 행에 추가
-        df[f'Prev_MA{short_ma}'] = df[f'MA{short_ma}'].shift(1)
-        df[f'Prev_MA{long_ma}'] = df[f'MA{long_ma}'].shift(1)
+    # 2) 전체/특정 시장 데이터 로드
+    all_data = get_all_tickers_data(start_date, end_date, market)
+    if not all_data:
+        return {
+            "date":   pd.to_datetime(date).strftime("%Y-%m-%d"),
+            "market": market or "ALL",
+            "count":  0
+        }
 
-        analysis_df = df.loc[start_date:end_date].copy()
+    # 3) 실제 거래일 찾기
+    actual = _find_actual_trading_day(date, all_data)
+    if actual is None:
+        return {
+            "date":   pd.to_datetime(date).strftime("%Y-%m-%d"),
+            "market": market or "ALL",
+            "count":  0
+        }
 
-        count = 0
-        dates = []
-        if cross_type == 'golden':
-            cross_events = analysis_df[(analysis_df[f'MA{short_ma}'] > analysis_df[f'MA{long_ma}']) & (analysis_df[f'Prev_MA{short_ma}'] <= analysis_df[f'Prev_MA{long_ma}'])]
-        elif cross_type == 'dead':
-            cross_events = analysis_df[(analysis_df[f'MA{short_ma}'] < analysis_df[f'MA{long_ma}']) & (analysis_df[f'Prev_MA{short_ma}'] >= analysis_df[f'Prev_MA{long_ma}'])]
+    # 4) 상승 종목 수 계산
+    cnt = sum(
+        1
+        for df in all_data.values()
+        if actual in df.index
+        and float(df.loc[actual, "Close"]) > float(df.loc[actual, "Open"])
+    )
+
+    return {
+        "date":   actual.strftime("%Y-%m-%d"),
+        "market": market or "ALL",
+        "count":  cnt
+    }
+
+def get_falling_stock_count(date: str, market: str | None = None) -> dict:
+    """
+    7) 하락 종목 수 조회
+       - date: YYYY-MM-DD
+       - market: "KOSPI" or "KOSDAQ" (선택, 없으면 전체)
+    """
+    # 1) 날짜 파싱 및 범위 지정
+    dt = pd.to_datetime(date)
+    start_date = (dt - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
+    end_date   = (dt + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+
+    # 2) 전체/특정 시장 데이터 로드
+    all_data = get_all_tickers_data(start_date, end_date, market)
+    if not all_data:
+        return {
+            "date":   dt.strftime("%Y-%m-%d"),
+            "market": market or "ALL",
+            "count":  0
+        }
+
+    # 3) 실제 거래일 찾기
+    actual = _find_actual_trading_day(date, all_data)
+    if actual is None:
+        return {
+            "date":   dt.strftime("%Y-%m-%d"),
+            "market": market or "ALL",
+            "count":  0
+        }
+
+    # 4) 하락 종목 수 계산
+    cnt = sum(
+        1
+        for df in all_data.values()
+        if actual in df.index
+        and float(df.loc[actual, "Close"]) < float(df.loc[actual, "Open"])
+    )
+
+    return {
+        "date":   actual.strftime("%Y-%m-%d"),
+        "market": market or "ALL",
+        "count":  cnt
+    }
+
+
+import math
+from typing import Optional
+import pandas as pd
+
+from typing import Optional, List, Dict
+import math
+import pandas as pd
+
+def get_top_n(
+    date: str,
+    n: int = 10,
+    market: Optional[str] = None,
+    metric: str = "change",       # "change", "volume", "price"
+    change_type: str = "rise"     # only used when metric=="change": "rise" or "fall"
+) -> List[Dict]:
+    """
+    TOP-N 종목 랭킹 통합 함수
+      - date: YYYY-MM-DD
+      - n: 상위 N개
+      - market: "KOSPI"|"KOSDAQ" 또는 None
+      - metric: "change" (변화율), "volume" (거래량), "price" (종가)
+      - change_type: metric=="change"일 때만 적용, "rise"(상승) 또는 "fall"(하락)
+    """
+    # 1) 날짜 파싱
+    dt = pd.to_datetime(date)
+    start_date = (dt - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
+    end_date   = (dt + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+
+    # 2) 전체 종목 데이터 로드
+    all_data = get_all_tickers_data(start_date, end_date, market)
+    if not all_data:
+        return []
+
+    # 3) 실제 거래일 찾기
+    actual = _find_actual_trading_day(date, all_data)
+    if actual is None:
+        return []
+
+    # 4) 지표별 값 계산
+    rows = []
+    for ticker, df in all_data.items():
+        if actual not in df.index:
+            continue
+        row = df.loc[actual]
+
+        if metric == "change":
+            open_v = float(row["Open"])
+            close_v = float(row["Close"])
+            if open_v == 0 or math.isnan(open_v) or math.isnan(close_v):
+                continue
+            value = (close_v - open_v) / open_v * 100
+
+        elif metric == "volume":
+            value = float(row["Volume"])
+
+        elif metric == "price":
+            value = float(row["Close"])
+
         else:
-            return None
-        
-        count = len(cross_events)
-        dates = [d.strftime('%Y-%m-%d') for d in cross_events.index]
+            raise ValueError(f"Unsupported metric: {metric}")
 
-        return {"ticker": ticker, "cross_type": cross_type, "count": count, "dates": dates}
-    except Exception as e:
-        print(f"Error in count_cross_signal_period: {type(e).__name__} - {e}")
-        return None
+        rows.append((ticker, value))
 
-def find_cross_signal_stocks_period(
-    start_date: str, 
-    end_date: str, 
-    cross_type: str, 
-    short_ma: int = 5, 
-    long_ma: int = 20, 
-    top_n: int = 10, 
-    market = None
-):
+    # 5) 정렬 방향 결정
+    if metric == "change":
+        # 상승률이면 내림차순, 하락률이면 오름차순
+        reverse = (change_type == "rise")
+    else:
+        # volume, price 모두 내림차순으로 상위 N개
+        reverse = True
+
+    rows.sort(key=lambda x: x[1], reverse=reverse)
+
+    # 6) 결과 포맷
+    result = []
+    for ticker, val in rows[:n]:
+        base = {
+            "ticker":       ticker,
+            "company_name": TICKER_INFO[ticker]["company_name"],
+        }
+        if metric == "change":
+            base["change_pct"] = val
+        elif metric == "volume":
+            base["volume"]     = val
+        else:  # price
+            base["close_price"] = val
+
+        result.append(base)
+
+    return result
+
+
+import math
+import pandas as pd
+import yfinance as yf
+from typing import Optional
+
+# ----------------------------- 1) 두 종목 비교 -----------------------------
+def compare_two_stocks(
+    date: str,
+    company_a: str,
+    company_b: str,
+    metric: str = "close"  # close | volume | change_pct | market_cap
+) -> dict:
     """
-    [신규] 특정 기간 동안 골든크로스 또는 데드크로스가 발생한 종목들을 검색합니다.
+    A·B 두 종목의 특정 지표(가격·거래량·등락률·시총)를 비교해 더 큰 쪽을 반환
     """
-    try:
-        # MA 계산에 필요한 '준비' 기간을 확보하기 위해 실제 데이터 로딩 시작일을 앞당깁니다.
-        warm_up_period = pd.Timedelta(days=long_ma + 40)
-        actual_start_date = (pd.to_datetime(start_date) - warm_up_period).strftime('%Y-%m-%d')
-        
-        # 지정된 시장의 모든 종목 데이터를 한 번에 불러옵니다.
-        all_data = get_all_tickers_data(actual_start_date, end_date, market)
+    dt = pd.to_datetime(date)
+    start_date = (dt - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
+    end_date   = (dt + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
 
-        if not all_data:
-            return []
+    ticker_a = COMPANY_NAME_TO_TICKER[company_a]
+    ticker_b = COMPANY_NAME_TO_TICKER[company_b]
 
-        result_stocks = []
-        
-        # 모든 종목에 대해 반복
-        for ticker, df in all_data.items():
-            if df.empty or len(df) < long_ma + 1:
-                continue
+    # 2) 두 종목 데이터 로드
+    df_a = get_stock_data(ticker_a, start_date, end_date)
+    df_b = get_stock_data(ticker_b, start_date, end_date)
+    all_data = {ticker_a: df_a, ticker_b: df_b}
 
-            # 이동평균 계산
-            df[f'MA{short_ma}'] = df['Close'].rolling(window=short_ma).mean()
-            df[f'MA{long_ma}'] = df['Close'].rolling(window=long_ma).mean()
-            
-            # 이전 날짜의 MA 값을 현재 행에 추가
-            df[f'Prev_MA{short_ma}'] = df[f'MA{short_ma}'].shift(1)
-            df[f'Prev_MA{long_ma}'] = df[f'MA{long_ma}'].shift(1)
+    # 3) 실제 거래일 찾기
+    actual = _find_actual_trading_day(date, all_data)
+    if actual is None:
+        return {"date": date, "metric": metric, "higher": None, company_a: float("nan"), company_b: float("nan")}
 
-            # 사용자가 요청한 실제 기간 내의 데이터만 필터링
-            analysis_df = df.loc[start_date:end_date].copy()
-            
-            if analysis_df.empty:
-                continue
+    # 4) 지표별 값 추출 함수
+    def _get_value(ticker: str) -> float:
+        df = all_data[ticker]
+        if metric == "close":
+            return float(df.loc[actual, "Close"])
+        elif metric == "volume":
+            return float(df.loc[actual, "Volume"])
+        elif metric == "change_pct":
+            return get_stock_change_rate(ticker, date)["change_pct"]
+        elif metric == "market_cap":
+            info = yf.Ticker(ticker).info
+            return float(info.get("marketCap") or float("nan"))
+        else:
+            raise ValueError("metric must be close|volume|change_pct|market_cap")
 
-            cross_events = pd.DataFrame() # 빈 데이터프레임으로 초기화
-            if cross_type == 'golden':
-                cross_events = analysis_df[
-                    (analysis_df[f'MA{short_ma}'] > analysis_df[f'MA{long_ma}']) & 
-                    (analysis_df[f'Prev_MA{short_ma}'] <= analysis_df[f'Prev_MA{long_ma}'])
-                ]
-            elif cross_type == 'dead':
-                cross_events = analysis_df[
-                    (analysis_df[f'MA{short_ma}'] < analysis_df[f'MA{long_ma}']) & 
-                    (analysis_df[f'Prev_MA{short_ma}'] >= analysis_df[f'Prev_MA{long_ma}'])
-                ]
+    val_a = _get_value(ticker_a)
+    val_b = _get_value(ticker_b)
+    higher = company_a if val_a > val_b else company_b
 
-            # 해당 기간 내에 크로스가 발생했다면 결과에 추가
-            if not cross_events.empty:
-                # 기간 내 첫 번째 크로스 발생일을 기록
-                first_cross_date = cross_events.index[0]
-                result_stocks.append({
-                    "ticker": ticker,
-                    "signal": f"{cross_type}_cross",
-                    "date": first_cross_date.strftime('%Y-%m-%d')
-                })
+    return {
+        "date":   actual.strftime("%Y-%m-%d"),
+        "metric": metric,
+        "higher": higher,
+        company_a: val_a,
+        company_b: val_b
+    }
 
-        # 크로스가 발생한 날짜 순으로 정렬
-        sorted_list = sorted(result_stocks, key=lambda x: x['date'])
-        
-        return sorted_list[:top_n]
+# -------------------------- 2) 두 지수 값 비교 -----------------------------
+def compare_market_index(date: str) -> dict:
+    """
+    같은 날짜 KOSPI vs KOSDAQ 지수 값 비교 후 더 높은 쪽 반환
+    """
+    kospi = get_market_index("^KS11", date)["value"]
+    kosdaq = get_market_index("^KQ11", date)["value"]
+    higher = "KOSPI" if kospi > kosdaq else "KOSDAQ"
+    return {"date": date, "higher_index": higher, "KOSPI": kospi, "KOSDAQ": kosdaq}
 
-    except Exception as e:
-        print(f"Error in find_cross_signal_stocks_period: {type(e).__name__} - {e}")
-        import traceback
-        traceback.print_exc()
-        return None
+# -------------- 3) 두 지수 전일 대비 상승률 비교 --------------------------
+def _index_change_rate(index_symbol: str, date: str) -> float:
+    dt = pd.to_datetime(date)
+    start_date = (dt - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
+    end_date   = (dt + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+
+    df = yf.download(index_symbol, start_date, end_date, progress=False)
+    if df.empty:
+        return float("nan")
+    df.index = df.index.tz_localize(None) if df.index.tz else df.index
+
+    # 실제 거래일 찾기
+    actual = _find_actual_trading_day(date, {index_symbol: df})
+    if actual is None:
+        return float("nan")
+    prev = df.index[df.index < actual].max()
+    if pd.isna(prev):
+        return float("nan")
+
+    return (df.loc[actual, "Close"] - df.loc[prev, "Close"]) / df.loc[prev, "Close"] * 100
+
+def compare_market_change_rate(date: str) -> dict:
+    """
+    전일 대비 상승률이 더 높은 지수를 반환
+    """
+    kospi_rate_series  = _index_change_rate("^KS11", date)
+    kosdaq_rate_series = _index_change_rate("^KQ11", date)
+    kospi_rate  = kospi_rate_series.iloc[0]
+    kosdaq_rate = kosdaq_rate_series.iloc[0]
+    higher = "KOSPI" if kospi_rate > kosdaq_rate else "KOSDAQ"
+    return {"date": date, "higher_change": higher,
+            "KOSPI_change_pct": kospi_rate, "KOSDAQ_change_pct": kosdaq_rate}
+
+# ------ 4) 종목 등락률이 시장 평균보다 높은지 여부 -------------------------
+def is_stock_change_above_market(
+    date: str,
+    company_name: str,
+    market: Optional[str] = None
+) -> dict:
+    """
+    개별 종목 등락률 vs 동 시장 평균 등락률 비교
+    """
+    dt = pd.to_datetime(date)
+    start_date = (dt - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
+    end_date   = (dt + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+
+    ticker = COMPANY_NAME_TO_TICKER[company_name]
+    mkt = market or TICKER_INFO[ticker]["market"]
+
+    # 1) 개별 종목 등락률
+    stock_pct = get_stock_change_rate(ticker, date)["change_pct"]
+
+    # 2) 시장 데이터 로드 및 실제 거래일 찾기
+    all_data = get_all_tickers_data(start_date, end_date, mkt)
+    actual = _find_actual_trading_day(date, all_data)
+    if actual is None:
+        market_avg = float("nan")
+    else:
+        deltas = []
+        for df in all_data.values():
+            if actual in df.index:
+                open_ = float(df.loc[actual, "Open"])
+                close = float(df.loc[actual, "Close"])
+                if open_ != 0:
+                    deltas.append((close - open_) / open_ * 100)
+        market_avg = sum(deltas) / len(deltas) if deltas else float("nan")
+
+    return {
+        "date":                  date,
+        "market":                mkt,
+        "stock_change_pct":      stock_pct,
+        "market_avg_change_pct": market_avg,
+        "above_market":          stock_pct > market_avg
+    }
+# ---------------------- 5) 거래량 순위 반환 -------------------------------
+def get_stock_volume_rank(
+    date: str,
+    company_name: str,
+    market: Optional[str] = None
+) -> dict:
+    """
+    해당 날짜 거래량 순위 (1위가 가장 많음)
+    """
+    dt = pd.to_datetime(date)
+    start_date = (dt - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
+    end_date   = (dt + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+
+    all_data = get_all_tickers_data(start_date, end_date, market)
+    actual = _find_actual_trading_day(date, all_data)
+    if actual is None:
+        return {"date": date, "market": market or "ALL", "company": company_name, "rank": None}
+
+    volumes = [
+        (t, float(df.loc[actual, "Volume"]))
+        for t, df in all_data.items()
+        if actual in df.index
+    ]
+    volumes.sort(key=lambda x: x[1], reverse=True)
+    ranks = {t: idx + 1 for idx, (t, _) in enumerate(volumes)}
+
+    ticker = COMPANY_NAME_TO_TICKER[company_name]
+    return {
+        "date":   date,
+        "market": market or "ALL",
+        "company": company_name,
+        "rank":    ranks.get(ticker)
+    }
+
+# --------------- 6) 개별 거래량 비중(%) 계산 ------------------------------
+def get_stock_volume_share(
+    date: str,
+    company_name: str,
+    market: Optional[str] = None
+) -> dict:
+    """
+    (개별 거래량 / 시장 총 거래량) × 100
+    market이 "ALL"이면 KOSPI와 KOSDAQ 모두 합산
+    """
+    # 날짜 계산
+    dt = pd.to_datetime(date)
+    start_date = (dt - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
+    end_date   = (dt + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+
+    # 개별 종목 데이터 가져오기
+    ticker = COMPANY_NAME_TO_TICKER[company_name]
+    df_stock = get_stock_data(ticker, start_date, end_date)
+    actual = _find_actual_trading_day(date, {ticker: df_stock})
+    if actual is None or actual not in df_stock.index:
+        return {
+            "date": date,
+            "market": market or "ALL",
+            "company": company_name,
+            "volume": None,
+            "market_total_volume": None,
+            "share_pct": float("nan")
+        }
+
+    vol_stock = float(df_stock.loc[actual, "Volume"])
+
+    # 전체 시장(또는 ALL)의 거래량 합산
+    markets = []
+    if market == "ALL":
+        markets = ["KOSPI", "KOSDAQ"]
+    else:
+        markets = [market or TICKER_INFO[ticker]["market"]]
+
+    all_data = {}
+    for m in markets:
+        # 각 시장별 티커 데이터 가져와 합치기
+        data = get_all_tickers_data(start_date, end_date, m)
+        all_data.update(data)
+
+    vol_total = sum(
+        float(df.loc[actual, "Volume"])
+        for df in all_data.values()
+        if actual in df.index
+    )
+
+    share_pct = (vol_stock / vol_total * 100) if vol_total else float("nan")
+
+    return {
+        "date":                date,
+        "market":              market or "ALL",
+        "company":             company_name,
+        "volume":              vol_stock,
+        "market_total_volume": vol_total,
+        "share_pct":           share_pct
+    }
