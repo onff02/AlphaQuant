@@ -463,6 +463,8 @@ def generate_final_answer_with_llm(user_query: str, tool_result_list: any, inten
 
     try:
         llm_response = call_hyperclova(messages, hyperclova_api_key, request_id)
+        if llm_response.startswith("{") and not llm_response.endswith("}"):
+            llm_response += "}"
         try:
             json_match = re.search(r'\{.*\}', llm_response, re.DOTALL)
             if not json_match:
