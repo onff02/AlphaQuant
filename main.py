@@ -340,12 +340,11 @@ async def handle_agent_query(
                 )
 
             elif intent == "ambiguous_query":
-                reason = params.get('reason', "질문이 모호합니다.")
-                final_answer = f"질문을 더 명확하게 해주시겠어요? ({reason})"
+                final_answer = params.get('reason', "질문이 모호합니다. 다시 질문해주세요")
                 return JSONResponse(content={'answer': final_answer})
 
             else: # unknown
-                final_answer = "죄송합니다. 질문의 의도를 파악하지 못했습니다. 더 명확하게 질문해주시겠어요?"
+                final_answer = params.get('reason', "죄송합니다. 의도를 파악하지 못했습니다. 다시 질문해주세요.")
                 return JSONResponse(content={'answer': final_answer})
 
             print(f"Tool Execution Result: {tool_result}")
