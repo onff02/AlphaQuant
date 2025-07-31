@@ -2,9 +2,11 @@
 import pandas as pd
 import datetime
 import logging
+import yfinance as yf
 from typing import Optional, List, Dict, Any
 from data_cache import get_all_tickers_data, get_stock_data, TICKER_INFO
 from signal_query import find_price_change_stocks
+from single_query import get_index_change_rate
 
 # 로깅 설정
 logging.basicConfig(level=logging.INFO)
@@ -190,7 +192,6 @@ def find_stocks_by_combined_conditions(
     """
     (함수 재사용 방식) 등락률과 거래량 변화율 조건을 모두 만족하는 종목을 찾습니다.
     """
-    # 1. 등락률 조건에 맞는 모든 종목을 가져옴 (수정할 수 없는 함수 호출)
     price_results_list = find_price_change_stocks(
         date=date,
         change_type=price_change_type,
@@ -199,13 +200,10 @@ def find_stocks_by_combined_conditions(
         top_n=3000
     )
     
-    # ▼▼▼ [수정됨] 반환된 리스트를 직접 사용하고, None일 경우를 대비합니다. ▼▼▼
     if not price_results_list:
         return {"total_count": 0, "results": []}
     price_data_map = {item['ticker']: item for item in price_results_list}
-    # ▲▲▲ [수정 완료] ▲▲▲
 
-    # 2. 거래량 조건에 맞는 모든 종목을 가져옴
     volume_results = find_volume_change_stocks(
         date=date,
         change_type=volume_change_type,
@@ -213,34 +211,27 @@ def find_stocks_by_combined_conditions(
         market=market,
         top_n=3000
     )
-    # volume_results는 우리가 만든 함수이므로 {'results': [...]} 형식을 따릅니다.
     volume_data_map = {item['ticker']: item for item in volume_results['results']}
     if not volume_data_map:
         return {"total_count": 0, "results": []}
 
-    # 3. 두 조건을 모두 만족하는 종목(교집합)의 Ticker를 찾음
     common_tickers = set(price_data_map.keys()).intersection(set(volume_data_map.keys()))
 
-    # 4. 최종 결과 리스트 생성 (등락률과 거래량 정보 결합)
     final_results = []
     for ticker in common_tickers:
         price_info = price_data_map[ticker]
         volume_info = volume_data_map[ticker]
         
-        # ▼▼▼ [수정됨] 실제 반환되는 키 이름에 맞게 수정 ▼▼▼
         combined_info = {
             "ticker": ticker,
             "name": price_info.get('name', _get_company_name(ticker)),
-            "price_change_percent": price_info.get('change_rate'), # 'change_percent' -> 'change_rate'
+            "price_change_percent": price_info.get('change_rate'),
             "volume_change_percent": volume_info.get('volume_change_percent'),
-            # 'today_close'는 price_info에 없으므로 제거하거나, volume_info에서 가져올 수 있다면 추가
             "today_volume": volume_info.get('today_volume')
         }
         final_results.append(combined_info)
 
-    # 등락률 기준으로 정렬
     sort_reverse = (price_change_type == 'increase')
-    # .get()의 두 번째 인자로 0을 주어 키가 없을 경우를 대비
     sorted_results = sorted(final_results, key=lambda x: x.get('price_change_percent', 0) or 0, reverse=sort_reverse)
 
     return {
@@ -248,15 +239,16 @@ def find_stocks_by_combined_conditions(
         "results": sorted_results[:top_n]
     }
 
+# ▼▼▼ [수정된 함수] ▼▼▼
 def get_stock_summary(
     date: str,
     ticker: str,
     market: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
     """
-    특정 종목의 일별 요약 정보를 반환합니다.
+    [수정됨] 특정 종목의 시세 정보, 시장 비교, 추천 정보 및 yfinance의 종합 정보를 반환합니다.
     """
-    start = (pd.to_datetime(date) - datetime.timedelta(days=5)).strftime('%Y-%m-%d')
+    start = (pd.to_datetime(date) - datetime.timedelta(days=10)).strftime('%Y-%m-%d')
     end = (pd.to_datetime(date) + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
     df = get_stock_data(ticker, start, end)
     if df.empty:
@@ -283,15 +275,36 @@ def get_stock_summary(
     if idx > 0:
         prev = df.iloc[idx - 1]
         prev_close = _safe_extract_value(prev['Close'])
-        prev_vol = _safe_extract_value(prev['Volume'])
         if prev_close > 0:
             diff = summary['close'] - prev_close
-            summary['price_change'] = round(diff, 2)
             summary['price_change_percent'] = round(diff / prev_close * 100, 2)
-            summary['yesterday_close'] = round(prev_close, 2)
-        if prev_vol > 0:
-            vol_diff_pct = (summary['volume'] - prev_vol) / prev_vol * 100
-            summary['volume_change_percent'] = round(vol_diff_pct, 2)
-            summary['yesterday_volume'] = int(prev_vol)
+
+    stock_market = TICKER_INFO.get(ticker, {}).get('market', 'KOSPI')
+    index_symbol = "^KS11" if stock_market == "KOSPI" else "^KQ11"
+    index_change_rate_result = get_index_change_rate(index_symbol, date)
+    
+    if index_change_rate_result is not None:
+        rate_value = index_change_rate_result.iloc[0] if isinstance(index_change_rate_result, pd.Series) else index_change_rate_result
+        summary['market_index_change_percent'] = round(rate_value, 2)
+        summary['market_index_name'] = stock_market
+
+    try:
+        yf_ticker = yf.Ticker(ticker)
+        
+        # [수정] yfinance의 info 객체를 통째로 저장
+        summary['yfinance_info'] = yf_ticker.info
+        
+        recommendations = yf_ticker.recommendations
+        if recommendations is not None and not recommendations.empty and 'Action' in recommendations.columns:
+            rec_stocks = recommendations[recommendations['Action'].str.contains('up', case=False, na=False)].head(2)
+            if not rec_stocks.empty:
+                summary['recommendations'] = [
+                    _get_company_name(rec_ticker) for rec_ticker in rec_stocks.index if rec_ticker in TICKER_INFO
+                ]
+
+    except Exception as e:
+        logger.error(f"Error fetching yfinance info/recommendations for {ticker}: {e}")
+        summary['yfinance_info'] = {} # 에러 발생 시 빈 딕셔너리
+        summary['recommendations'] = []
 
     return summary

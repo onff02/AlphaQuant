@@ -598,3 +598,11 @@ def get_stock_volume_share(
         "market_total_volume": vol_total,
         "share_pct":           share_pct
     }
+# --- [신규 추가] 시장 지수 등락률 계산을 위한 헬퍼 함수 ---
+def get_index_change_rate(index_symbol: str, date: str) -> Optional[float]:
+    """지정된 날짜의 시장 지수 등락률(%)을 계산하여 반환합니다."""
+    try:
+        return _index_change_rate(index_symbol, date)
+    except Exception as e:
+        print(f"Error calculating index change rate for {index_symbol}: {e}")
+        return None

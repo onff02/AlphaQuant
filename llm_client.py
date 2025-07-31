@@ -135,8 +135,8 @@ def analyze_intent_with_llm(user_query: str, hyperclova_api_key: str, request_id
         - `volume_change_type` (문자열, 필수, "increase"|"decrease")
         - `volume_threshold` (실수, 필수)
         - `market` (문자열, 선택), `top_n` (정수, 선택)
-    - `get_stock_summary`: 개별 종목의 일간 요약 정보를 조회합니다.
-        - `company_name` (문자열, 필수), `date` (문자열, 필수), `market` (문자열, 선택)
+    - `get_stock_detailed_info`: 개별 종목에 대한 가용한 모든 정보(시세, 기업개요, 투자지표[매출, 순이익, PER, PBR, 배당수익률, PSR, ROE, 시가총액, 영업이익, 실적, 부채비율, 유동비율, 배당금 등] 등)를 조회합니다.
+        - `company_name` (문자열, 필수), `date` (문자열, 필수)
 
     # Single Stock/Market Queries
     - `get_price`: (단순 조회용) 특정 날짜의 주식 종가를 조회합니다.
@@ -300,19 +300,23 @@ def analyze_intent_with_llm(user_query: str, hyperclova_api_key: str, request_id
             ]
         }}
       ```
-    - 질문: "삼성전자 어제 주가 요약해줘"
+    - 질문: "삼성전자에 대해 자세히 알려줘"
       ```json
-        {{ 
-            "response": [
-                {{ "intent": "get_stock_summary", "params": {{ "company_name": "삼성전자", "date": "2025-07-29"}} }}
-            ]
-        }}
+      {{
+        "response": [{{ "intent": "get_stock_detailed_info", "params": {{ "company_name": "삼성전자", "date": "{datetime.date.today().strftime('%Y-%m-%d')}"}} }}]
+      }}
+      ```
+    - 질문: "어제 SK하이닉스 종가는 얼마야?"
+      ```json
+      {{
+        "response": [{{ "intent": "get_price", "params": {{ "company_name": "SK하이닉스", "date": "{(datetime.date.today() - datetime.timedelta(days=1)).strftime('%Y-%m-%d')}"}} }}]
+      }}
       ```
     - 질문: "오늘 거래량이 50% 이상 감소한 코스닥 종목 보여줘"
       ```json
         {{ 
             "response": [
-                {{ "intent": "find_volume_change", "params": {{ "date": "2025-07-30", "change_type": "decrease", "percentage_threshold": 50.0, "market": "KOSDAQ" }} }}
+                {{ "intent": "find_volume_change", "params": {{ "date": "{{datetime.date.today().strftime('%Y-%m-%d')}}", "change_type": "decrease", "percentage_threshold": 50.0, "market": "KOSDAQ" }} }}
             ]
         }}
       ```
@@ -342,6 +346,7 @@ def analyze_intent_with_llm(user_query: str, hyperclova_api_key: str, request_id
 
     try:
         llm_response = call_hyperclova(messages, hyperclova_api_key, request_id)
+        print(llm_response)
         cleaned_response = re.sub(r',\s*([}\]])', r'\1', llm_response)
         json_match = re.search(r'\{.*\}', cleaned_response, re.DOTALL)
         if not json_match:
@@ -401,6 +406,9 @@ def generate_final_answer_with_llm(user_query: str, tool_result_list: any, inten
     ### 1. 사고 (Thought)
     - 사용자의 질문 의도와 주어진 데이터를 분석합니다.
     - 데이터를 사용하여 어떻게 답변을 구성할지 한두 문장으로 계획을 세웁니다. 이 계획은 최종 답변에 포함되지 않습니다.
+    - 가져온 모든 지표 및 정보들을 종합하여 사용자가 원하는 바를 계산하는 계획을 세웁니다.
+        - 필요한 지표가 존재하지 않는 경우, 존재하는 모든 정보를 활용 및 추론하여 계산해야합니다.
+        - 예시) PEG를 질문 받았으나, PEG가 없는 경우: PER / GROWTH_RATIO 를 계산하여 반환합니다. 
 
     ### 2. 답변 구성 (Answer Composition)
     - **핵심**: 사용자의 질문에 직접적으로, 그리고 데이터에 근거해서만 답변합니다. 절대로 정보를 추측하거나 만들지 마세요.
@@ -419,14 +427,20 @@ def generate_final_answer_with_llm(user_query: str, tool_result_list: any, inten
     - **결과가 단일 값인 경우 (예: 특정 종목 가격 조회)**
         - "OOO의 OOOO년 O월 O일 종가는 XX,XXX원입니다." 와 같이 명료한 한 문장으로 정보를 전달합니다.
 
+    - **결과가  정보 조회 (`get_stock_detailed_info`)인 경우**
+        - 가져온 모든 지표 및 정보들을 종합하여 사용자가 원하는 바를 계산합니다.
+        - 필요한 지표가 존재하지 않는 경우, 존재하는 모든 정보를 활용 및 추론하여 계산해야합니다.
+        - 예시) PEG를 질문 받았으나, PEG가 없는 경우: PER / GROWTH_RATIO 를 계산하여 반환합니다. 
+
     - **결과가 비교인 경우 (예: 두 종목 비교)**
         - "A와 B 중에서는 A가 더 OOO했습니다." 와 같이 결론을 먼저 말합니다.
         - 그 근거로 각 항목의 수치를 명시합니다. (예: `A: 값1, B: 값2`)
 
     ### 4. 데이터 표시 규칙 (Data Display Rules)
-    - **가격/금액**: 3자리마다 쉼표(,)를 사용하고, 통화 단위(원)를 붙입니다. (예: `85,000원`)
+    - **가격/금액/시가총액**: 3자리마다 쉼표(,)를 사용하고, 통화 단위(원)를 붙입니다. (예: `85,000원`)
     - **비율/등락률**: 소수점 둘째 자리까지 표시하고, '%' 기호를 붙입니다. (예: `+3.52%`, `-10.80%`)
     - **거래량**: 3자리마다 쉼표(,)를 사용하고, 단위(주)를 붙입니다. (예: `1,234,567주`)
+    - **PER/PBR**: 소수점 둘째 자리까지 표시합니다.
 
     ## 최종 출력 형식
     당신의 출력은 반드시 다음 두 키를 가진 JSON 객체여야 합니다. 다른 어떤 텍스트도 JSON 외부에 포함하지 마세요. 반드시 아래 형식을 따르세요:
@@ -439,8 +453,8 @@ def generate_final_answer_with_llm(user_query: str, tool_result_list: any, inten
     ### 출력 예시) 
     ```json
     {
-        "thought": "사용자의 질문은 특정 종목의 가격을 묻고 있으며, 주어진 데이터에서 해당 종목의 가격 정보를 찾을 수 있습니다.",
-        "final_answer": "삼성전자의 2024년 10월 2일 종가는 85,000원입니다."
+        "thought": "사용자는 카카오의 종합 정보를 원합니다. 제공된 데이터에는 시세, 시장 비교, yfinance_info(기업개요, 시가총액, PER/PBR), 추천 정보가 모두 포함되어 있습니다. 이 정보들을 조합하여 자연스러운 설명 문장을 생성해야 합니다.",
+        "final_answer": "2025년 7월 28일 카카오의 종합 정보입니다.\\n\\n**주요 시세:**\\n- 종가: 55,900원 (+0.18%)\\n- 시장 비교: 같은 날 코스피 지수는 -0.66% 하락했습니다.\\n\\n**기업 정보:**\\n카카오는 국내 1위 모바일 메신저인 카카오톡을 포함하여, 콘텐츠, 모빌리티, 핀테크 등 다양한 분야에서 IT 서비스를 제공하는 기업입니다. 시가총액은 약 24조 8,700억원이며, PER은 25.5배, PBR은 1.5배 수준입니다.\\n\\n**관련 추천 종목:**\\n최근 네이버, 크래프톤 등이 관련 종목으로 추천되었습니다."
     }
     """
 

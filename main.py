@@ -234,7 +234,7 @@ async def handle_agent_query(
                 )
 
             # [신규 추가] 개별 종목 요약 정보 조회
-            elif intent == "get_stock_summary":
+            elif intent == "get_stock_detailed_info":
                 company_name = params.get("company_name")
                 ticker = COMPANY_NAME_TO_TICKER.get(company_name)
                 if not ticker:
