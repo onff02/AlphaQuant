@@ -346,7 +346,6 @@ def analyze_intent_with_llm(user_query: str, hyperclova_api_key: str, request_id
 
     try:
         llm_response = call_hyperclova(messages, hyperclova_api_key, request_id)
-        print(llm_response)
         cleaned_response = re.sub(r',\s*([}\]])', r'\1', llm_response)
         json_match = re.search(r'\{.*\}', cleaned_response, re.DOTALL)
         if not json_match:
