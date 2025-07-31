@@ -135,7 +135,7 @@ def analyze_intent_with_llm(user_query: str, hyperclova_api_key: str, request_id
         - `volume_change_type` (문자열, 필수, "increase"|"decrease")
         - `volume_threshold` (실수, 필수)
         - `market` (문자열, 선택), `top_n` (정수, 선택)
-    - `get_stock_detailed_info`: 개별 종목에 대한 가용한 모든 정보(시세, 기업개요, 투자지표[매출, 순이익, PER, PBR, 배당수익률, PSR, ROE, 시가총액, 영업이익, 실적, 부채비율, 유동비율, 배당금 등] 등)를 조회합니다.
+    - `get_stock_detailed_info`: 개별 종목에 대한 가용한 모든 정보(시세, 기업개요, 매수/매도 의견, 투자지표[매출, 순이익, PER, PBR, 배당수익률, PSR, ROE, 시가총액, 영업이익, 실적, 부채비율, 유동비율, 배당금 등] 등)를 조회합니다.
         - `company_name` (문자열, 필수), `date` (문자열, 필수)
 
     # Single Stock/Market Queries
