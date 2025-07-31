@@ -94,6 +94,32 @@ def get_krx_market_data():
 TICKER_INFO = get_krx_market_data()
 COMPANY_NAME_TO_TICKER = {info['company_name']: ticker for ticker, info in TICKER_INFO.items()}
 
+def download_full_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
+    master_cache_file = os.path.join(DATA_CACHE_DIR, f"{ticker}_master.parquet")
+    try:
+        # 데이터 부족 방지를 위해 항상 충분한 기간 다운로드
+        full_start_date = "2022-12-01"
+        full_end_date = (datetime.date.today() + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
+        df_full = yf.download(ticker, start=full_start_date, end=full_end_date, progress=False)
+        print(df_full.head())
+        
+        if df_full.empty or len(df_full.columns) == 0:
+            pd.DataFrame().to_parquet(master_cache_file)
+            return pd.DataFrame()
+        
+        if df_full.index.tz is not None:
+            df_full.index = df_full.index.tz_localize(None)
+
+        if not df_full.index.is_unique:
+            df_full = df_full[~df_full.index.duplicated(keep='first')]
+
+        df_full.to_parquet(master_cache_file)
+        
+        return df_full.loc[start_date:end_date]
+    except Exception as e:
+        print(f"Error downloading {ticker}: {e}")
+        return pd.DataFrame()
+
 
 # --- 2. 데이터 핸들러 (Data Handler) ---
 def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
@@ -113,29 +139,7 @@ def get_stock_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
              return pd.DataFrame()
     else:
         print(f"Cache miss for {ticker}. Downloading full data range.")
-        try:
-            # 데이터 부족 방지를 위해 항상 충분한 기간 다운로드
-            full_start_date = "2023-01-01"
-            full_end_date = (datetime.date.today() + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
-            df_full = yf.download(ticker, start=full_start_date, end=full_end_date, progress=False)
-            print(df_full.head())
-            
-            if df_full.empty or len(df_full.columns) == 0:
-                pd.DataFrame().to_parquet(master_cache_file)
-                return pd.DataFrame()
-            
-            if df_full.index.tz is not None:
-                df_full.index = df_full.index.tz_localize(None)
-
-            if not df_full.index.is_unique:
-                df_full = df_full[~df_full.index.duplicated(keep='first')]
-
-            df_full.to_parquet(master_cache_file)
-            
-            return df_full.loc[start_date:end_date]
-        except Exception as e:
-            print(f"Error downloading {ticker}: {e}")
-            return pd.DataFrame()
+        return download_full_data(ticker, start_date, end_date)
 
 def get_all_tickers_data(start_date: str, end_date: str, market: str | None = None) -> dict[str, pd.DataFrame]:
     all_data = {}
@@ -157,4 +161,8 @@ def get_all_tickers_data(start_date: str, end_date: str, market: str | None = No
     return all_data
 
 if __name__ == "__main__":
-    get_all_tickers_data("2023-01-01", "2026-01-02")
+    target_tickers = list(TICKER_INFO.keys())
+    print(f"Fetching data for {len(target_tickers)} tickers")
+
+    for ticker in target_tickers:
+        download_full_data(ticker, "2022-12-01", "2026-01-02")
