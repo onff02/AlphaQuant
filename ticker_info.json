@@ -4795,6 +4795,10 @@
     "company_name": "뉴로메카",
     "market": "KOSDAQ"
   },
+  "380550.KQ": {
+    "company_name": "뉴로핏",
+    "market": "KOSDAQ"
+  },
   "060260.KQ": {
     "company_name": "뉴보텍",
     "market": "KOSDAQ"
@@ -7843,6 +7847,10 @@
     "company_name": "엔시트론",
     "market": "KOSDAQ"
   },
+  "475230.KQ": {
+    "company_name": "엔알비",
+    "market": "KOSDAQ"
+  },
   "078860.KQ": {
     "company_name": "엔에스이엔엠",
     "market": "KOSDAQ"
@@ -10361,6 +10369,10 @@
   },
   "053610.KQ": {
     "company_name": "프로텍",
+    "market": "KOSDAQ"
+  },
+  "468530.KQ": {
+    "company_name": "프로티나",
     "market": "KOSDAQ"
   },
   "303360.KQ": {

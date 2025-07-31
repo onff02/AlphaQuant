@@ -23,14 +23,14 @@ if not os.path.exists(DATA_CACHE_DIR):
     os.makedirs(DATA_CACHE_DIR)
 
 # --- KRX에서 전체 Ticker 및 종목 정보 로딩 ---
-def get_krx_market_data():
+def get_krx_market_data(force_download: bool = False):
     """
     KRX 정보데이터시스템에서 전체 종목 티커, 이름, 시장 정보를 다운로드하고 캐싱합니다.
     """
     ticker_info_cache_file = "ticker_info.json"
 
     # 캐시 파일이 존재하면 로드
-    if os.path.exists(ticker_info_cache_file):
+    if os.path.exists(ticker_info_cache_file) and not force_download:
         print("Loading market data from cache.")
         with open(ticker_info_cache_file, 'r', encoding='utf-8') as f:
             ticker_info = json.load(f)
@@ -161,6 +161,8 @@ def get_all_tickers_data(start_date: str, end_date: str, market: str | None = No
     return all_data
 
 if __name__ == "__main__":
+    TICKER_INFO = get_krx_market_data(force_download=True)
+    COMPANY_NAME_TO_TICKER = {info['company_name']: ticker for ticker, info in TICKER_INFO.items()}
     target_tickers = list(TICKER_INFO.keys())
     print(f"Fetching data for {len(target_tickers)} tickers")
 
